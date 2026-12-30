@@ -245,26 +245,26 @@
         </p>
         <div class="row" style="margin-bottom:12px;">
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Control Status:
-            <select id="bcEnabled">
+            <select id="bcEnabled" onchange="syncBotControlInputs()">
               <option value="false">OFF (All Trades Win)</option>
               <option value="true">ON (Enforce Win/Loss Rule)</option>
             </select>
           </label>
-          <label style="font-size:12px;font-weight:700;color:var(--muted);">Rule Mode:
-            <select id="bcMode">
+          <label id="wrapBcMode" style="font-size:12px;font-weight:700;color:var(--muted);">Rule Mode:
+            <select id="bcMode" onchange="syncBotControlInputs()">
               <option value="cycle_10">10-Trade Circle</option>
               <option value="loss_pct">Target Loss % (e.g. 70%)</option>
               <option value="max_win_pct">Max Win % Cap</option>
               <option value="all_win">All Win (Natural MTG)</option>
             </select>
           </label>
-          <label style="font-size:12px;font-weight:700;color:var(--muted);">Wins / 10 Trades:
+          <label id="wrapBcWins10" style="font-size:12px;font-weight:700;color:var(--muted);">Wins / 10 Trades:
             <input id="bcWins10" type="number" min="1" max="9" value="7" style="width:75px;" />
           </label>
-          <label style="font-size:12px;font-weight:700;color:var(--muted);">Loss %:
+          <label id="wrapBcLossPct" style="font-size:12px;font-weight:700;color:var(--muted);">Loss %:
             <input id="bcLossPct" type="number" min="5" max="95" value="70" style="width:75px;" />
           </label>
-          <label style="font-size:12px;font-weight:700;color:var(--muted);">Max Win %:
+          <label id="wrapBcMaxPct" style="font-size:12px;font-weight:700;color:var(--muted);">Max Win %:
             <input id="bcMaxPct" type="number" min="10" max="95" value="60" style="width:80px;" />
           </label>
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Natural MTG %:
@@ -486,6 +486,7 @@
         document.getElementById('bcMtgRate').value = c.occasionalMtgRate ?? 15;
         document.getElementById('bcMinBal').value = c.defaultMinBalance ?? 50;
         document.getElementById('bcFreq').value = c.tradeFrequency || 'random';
+        syncBotControlInputs();
       }
 
       document.getElementById('statUsers').textContent = allUsers.length;
@@ -519,11 +520,11 @@
           <td><code>${u.uid || '—'}</code>${u.submittedUid ? ` <span class="badge badge-blue">UID:${u.submittedUid}</span>` : ''}</td>
           <td><strong>$${u.minBalance ?? 50}</strong></td>
           <td><span class="badge badge-blue">${ruleLabel}</span> <span class="badge badge-amber">${freqLabel}</span> <span class="badge badge-green">Sig:${sigLabel}</span></td>
-          <td>${u.licenseActive ? '<span class="badge badge-green">UNLOCKED</span>' : '<span class="badge badge-amber">LOCKED</span>'}</td>
+          <td>${u.licenseActive ? '<span class="badge badge-green">UNLOCKED</span>' : '<span class="badge badge-red">LOCKED</span>'}</td>
           <td>${u.licenseActive ? fmtExpiry(u.licenseExpiresAt) : '—'}</td>
           <td class="row">
             ${u.licenseActive
-              ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}', this)">Lock</button>`
+              ? `<button class="btn btn-danger btn-sm" onclick="revokeUser('${u.email}', this)">Lock</button>`
               : `<button class="btn btn-emerald btn-sm" onclick="openUnlockModal('${u.email}')">Unlock</button>`}
             <button class="btn btn-ghost btn-sm" onclick="openSettingsModal('${u.email}')">Manage</button>
             <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned}, this)">${u.banned ? 'Unban' : 'Ban'}</button>
@@ -531,6 +532,22 @@
         </tr>
       `;
       }).join('') || '<tr><td colspan="7" style="color:var(--muted);">No users yet</td></tr>';
+    }
+
+    function setDim(elId, disabled) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.style.opacity = disabled ? '0.38' : '1';
+      el.style.pointerEvents = disabled ? 'none' : 'auto';
+    }
+
+    function syncBotControlInputs() {
+      const isOn = document.getElementById('bcEnabled').value === 'true';
+      const mode = document.getElementById('bcMode').value;
+      setDim('wrapBcMode', !isOn);
+      setDim('wrapBcWins10', !isOn || mode !== 'cycle_10');
+      setDim('wrapBcLossPct', !isOn || mode !== 'loss_pct');
+      setDim('wrapBcMaxPct', !isOn || mode !== 'max_win_pct');
     }
 
     async function withBtnLoading(btn, fn) {
