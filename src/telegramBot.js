@@ -49,28 +49,40 @@ async function sendApkFile(chatId) {
     `• Allow "Install from Unknown Sources" if prompted\n` +
     `• Open the app and sign in with your broker email`;
 
-  await callTg('sendMessage', {
-    chat_id: chatId,
-    text: `⏳ Preparing ZERO TRADE v${ver} APK...`
-  }).catch(() => {});
-
-  // 1. Try direct URL sendDocument (fast, zero Render upload overhead for <20MB)
+  let statusMsgId = null;
   try {
-    await callTg('sendChatAction', { chat_id: chatId, action: 'upload_document' });
-    const res = await callTg('sendDocument', {
+    const init = await callTg('sendMessage', {
       chat_id: chatId,
-      document: 'https://autotarde.onrender.com/download/app-release.apk',
-      caption,
+      text: `📲 <b>ZERO TRADE v${ver}</b>\n⏳ Preparing APK... <code>[░░░░░░░░░░] 10%</code>`,
       parse_mode: 'HTML'
     });
-    if (res && res.ok) return;
-  } catch (err) {
-    console.warn('[TelegramBot] URL sendDocument failed:', err.response?.data?.description || err.message);
-  }
+    statusMsgId = init?.result?.message_id || null;
+  } catch (_) {}
 
-  // 2. Fallback: upload local APK buffer directly via multipart FormData
+  const updateProgress = async (pct, label) => {
+    if (!statusMsgId) return;
+    const filled = Math.max(1, Math.min(10, Math.round(pct / 10)));
+    const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
+    await callTg('editMessageText', {
+      chat_id: chatId,
+      message_id: statusMsgId,
+      text: `📲 <b>ZERO TRADE v${ver}</b>\n${label} <code>[${bar}] ${pct}%</code>`,
+      parse_mode: 'HTML'
+    }).catch(() => {});
+  };
+
   if (fs.existsSync(APK_PATH)) {
+    let pct = 20;
+    const progTimer = setInterval(() => {
+      if (pct < 90) {
+        pct += 15;
+        updateProgress(pct, '⬆️ Uploading APK...');
+      }
+    }, 1200);
+
     try {
+      await callTg('sendChatAction', { chat_id: chatId, action: 'upload_document' }).catch(() => {});
+      await updateProgress(30, '⬆️ Uploading APK...');
       const fileBuf = fs.readFileSync(APK_PATH);
       const form = new FormData();
       form.append('chat_id', String(chatId));
@@ -78,25 +90,47 @@ async function sendApkFile(chatId) {
       form.append('parse_mode', 'HTML');
       form.append('document', new Blob([fileBuf], { type: 'application/vnd.android.package-archive' }), `ZERO-TRADE-v${ver}.apk`);
 
-      const resp = await fetch(`${TG_API}/sendDocument`, { method: 'POST', body: form });
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 55000);
+      const resp = await fetch(`${TG_API}/sendDocument`, { method: 'POST', body: form, signal: controller.signal });
+      clearTimeout(abortTimer);
       const json = await resp.json();
-      if (json && json.ok) return;
+      clearInterval(progTimer);
+
+      if (json && json.ok) {
+        await updateProgress(100, '✅ APK Sent!');
+        return;
+      }
+      console.warn('[TelegramBot] sendDocument rejected:', json?.description);
     } catch (err) {
-      console.warn('[TelegramBot] Buffer upload failed:', err.message);
+      clearInterval(progTimer);
+      console.warn('[TelegramBot] Upload failed:', err.message);
     }
   }
 
-  // 3. Final fallback: direct download link button
-  await callTg('sendMessage', {
-    chat_id: chatId,
-    text: `📲 <b>Download ZERO TRADE v${ver} APK</b>\n\nTap the button below to download:`,
-    parse_mode: 'HTML',
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: `⬇️ Download ZERO TRADE v${ver}`, url: 'https://autotarde.onrender.com/download/app-release.apk' }]
-      ]
-    }
-  });
+  // Fallback: direct download button
+  const fallbackText = `📲 <b>Download ZERO TRADE v${ver} APK</b>\n\nTap the button below to download directly:`;
+  const markup = {
+    inline_keyboard: [
+      [{ text: `⬇️ Download ZERO TRADE v${ver}`, url: 'https://autotarde.onrender.com/download/app-release.apk' }]
+    ]
+  };
+  if (statusMsgId) {
+    await callTg('editMessageText', {
+      chat_id: chatId,
+      message_id: statusMsgId,
+      text: fallbackText,
+      parse_mode: 'HTML',
+      reply_markup: markup
+    }).catch(() => {});
+  } else {
+    await callTg('sendMessage', {
+      chat_id: chatId,
+      text: fallbackText,
+      parse_mode: 'HTML',
+      reply_markup: markup
+    }).catch(() => {});
+  }
 }
 
 async function broadcastToAll(message) {
@@ -193,7 +227,7 @@ async function pollLoop() {
       if (data && data.ok && Array.isArray(data.result)) {
         for (const upd of data.result) {
           offset = Math.max(offset, upd.update_id + 1);
-          await handleUpdate(upd);
+          handleUpdate(upd).catch(() => {});
         }
       }
     } catch (err) {
