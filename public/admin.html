@@ -607,6 +607,13 @@
             <option value="DOWN" ${u.forcedSignal==='DOWN'?'selected':''}>Force DOWN</option>
           </select>
         </div>
+        <div class="modal-field"><label>MTG Mode</label>
+          <select id="umMtgMode">
+            <option value="auto" ${(u.mtgMode||'auto')==='auto'?'selected':''}>Auto MTG (Every Loss)</option>
+            <option value="non_mtg" ${u.mtgMode==='non_mtg'?'selected':''}>Non-MTG (Never MTG)</option>
+            <option value="random_mtg" ${u.mtgMode==='random_mtg'?'selected':''}>Random MTG (~2 in 10 trades)</option>
+          </select>
+        </div>
         <div class="modal-field"><label>Win / Loss Mode</label>
           <select id="umWinMode">
             <option value="inherit" ${(bc.mode||'inherit')==='inherit'?'selected':''}>Inherit Global</option>
@@ -642,6 +649,7 @@
           minBalance: Number(document.getElementById('umMinBal').value || 50),
           tradeFrequency: document.getElementById('umFreq').value,
           forcedSignal: document.getElementById('umSignal').value,
+          mtgMode: document.getElementById('umMtgMode').value,
           botControl
         });
         if (res.ok) { showToast(`Saved settings for ${email}`); closeUserModal(); loadAll(); }

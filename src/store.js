@@ -144,6 +144,7 @@ class AppStore {
         minBalance: null,
         tradeFrequency: 'inherit',
         forcedSignal: 'auto',
+        mtgMode: 'auto',
         botControl: null,
         createdAt: now,
         lastLoginAt: now
@@ -245,7 +246,7 @@ class AppStore {
     return Math.max(1, Number(this.globalBotControl.defaultMinBalance || 50));
   }
 
-  updateUserSettings(email, { minBalance, botControl, tradeFrequency, forcedSignal }) {
+  updateUserSettings(email, { minBalance, botControl, tradeFrequency, forcedSignal, mtgMode }) {
     const norm = this.normEmail(email);
     let u = this.users.get(norm);
     if (!u) u = this.upsertUser({ email: norm, uid: '', deviceId: '' });
@@ -261,8 +262,16 @@ class AppStore {
     if (forcedSignal !== undefined) {
       u.forcedSignal = ['UP', 'DOWN', 'auto'].includes(forcedSignal) ? forcedSignal : 'auto';
     }
+    if (mtgMode !== undefined) {
+      u.mtgMode = ['auto', 'non_mtg', 'random_mtg'].includes(mtgMode) ? mtgMode : 'auto';
+    }
     this.save();
     return u;
+  }
+
+  getUserMtgMode(email) {
+    const u = this.getUserByEmail(email);
+    return (u && u.mtgMode) ? u.mtgMode : 'auto';
   }
 
   updateGlobalBotControl(patch) {

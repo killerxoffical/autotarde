@@ -91,8 +91,8 @@ const supportThreads = new Map(); // uid -> { uid, email, messages: [...] }
 const dynamicConfig = {
   maintenance: process.env.APP_MAINTENANCE === 'true',
   maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
-  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '20', 10),
-  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.9.5',
+  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '21', 10),
+  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.9.6',
   apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
   forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
   bannedUids: new Set(String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
@@ -190,6 +190,7 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
     customMinBalance: u.minBalance,
     tradeFrequency: u.tradeFrequency || 'inherit',
     forcedSignal: u.forcedSignal || 'auto',
+    mtgMode: u.mtgMode || 'auto',
     botControl: u.botControl || { mode: 'inherit' },
     lastLoginAt: u.lastLoginAt,
     createdAt: u.createdAt
@@ -236,9 +237,9 @@ app.post('/api/admin/users/ban', requireAdmin, (req, res) => {
 });
 
 app.post('/api/admin/users/settings', requireAdmin, (req, res) => {
-  const { email, minBalance, botControl, tradeFrequency, forcedSignal } = req.body || {};
+  const { email, minBalance, botControl, tradeFrequency, forcedSignal, mtgMode } = req.body || {};
   if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
-  const user = store.updateUserSettings(email, { minBalance, botControl, tradeFrequency, forcedSignal });
+  const user = store.updateUserSettings(email, { minBalance, botControl, tradeFrequency, forcedSignal, mtgMode });
   res.json({ ok: true, user, minBalance: store.getUserMinBalance(email) });
 });
 
@@ -563,7 +564,7 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
 
     const status = botManager.startBot(req.user.uid, {
       marketId: matched ? matched.id : marketId,
-      marketName: marketName || (matched ? matched.name : marketId),
+      marketName: matched ? matched.name : String(marketName || marketId).replace(/\s*\(OTC\)\s*$/i, ''),
       amount: tradeAmount,
       durationMinutes: Number(durationMinutes) || 1,
       payoutRate: matched ? matched.payout : 85,

@@ -225,12 +225,12 @@ class BotManager {
     } else if (isRandomFreq) {
       const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
       const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
-      const extraCandles = Math.floor(Math.random() * 2) * intervalMs;
+      const extraCandles = (1 + Math.floor(Math.random() * 2)) * intervalMs; // 1 ta por por (at least 1 candle gap)
       delayMs = Math.max(5000, msToNextCandle + randSecMs + extraCandles);
     } else {
-      // Every candle: enter 2-5s after each candle opens, never skipping a candle
+      // Alternate candle ("1 ta por por"): skip 1 candle after settlement
       const smallOffset = (2 + Math.floor(Math.random() * 4)) * 1000;
-      delayMs = Math.max(4000, msToNextCandle + smallOffset);
+      delayMs = Math.max(5000, msToNextCandle + intervalMs + smallOffset);
     }
 
     bot.nextRunAt = now + delayMs;
@@ -242,6 +242,9 @@ class BotManager {
     if (!prev || prev.settled) return;
 
     if (bot.accountType === 'demo') {
+      if (Date.now() - prev.placedAt < bot.durationMinutes * 60000) {
+        return;
+      }
       const exitPrice = this.latestPrices.get(bot.marketId) || prev.openPrice;
       const sess = this.userSessions.get(bot.uid);
       const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
@@ -341,11 +344,30 @@ class BotManager {
             openPrice: prev.openPrice
           });
         }
+        this.emitToUser(bot.uid, 'bot:status', this.getBotStatus(bot.uid));
       }
     } catch (_) {}
   }
 
   applyMtgOnLoss(bot) {
+    const sess = this.userSessions.get(bot.uid);
+    const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+    const mtgMode = store.getUserMtgMode(userEmail);
+
+    if (mtgMode === 'non_mtg') {
+      bot.currentMtgStep = 0;
+      bot.currentAmount = bot.baseAmount;
+      this.appendLog(bot, `LOSS | Non-MTG mode -> Base $${bot.baseAmount}`);
+      return;
+    }
+
+    if (mtgMode === 'random_mtg' && bot.currentMtgStep === 0 && Math.random() > 0.20) {
+      bot.currentMtgStep = 0;
+      bot.currentAmount = bot.baseAmount;
+      this.appendLog(bot, `LOSS | Random-MTG skipped -> Base $${bot.baseAmount}`);
+      return;
+    }
+
     if (bot.mtgSteps > 0 && bot.currentMtgStep < bot.mtgSteps) {
       bot.currentMtgStep += 1;
       bot.currentAmount = Number((bot.currentAmount * bot.mtgMultiplier).toFixed(2));
@@ -372,6 +394,11 @@ class BotManager {
       }
 
       await this.resolvePreviousTradeIfNeeded(bot);
+      if (bot.lastTrade && !bot.lastTrade.settled) {
+        // Wait for current trade to settle before placing the next one
+        this.scheduleNextCycle(bot, 5000);
+        return;
+      }
 
       let candles = [];
       try {
