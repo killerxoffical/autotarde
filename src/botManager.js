@@ -262,11 +262,18 @@ class BotManager {
       if (Date.now() - prev.placedAt < bot.durationMinutes * 60000) {
         return;
       }
-      const exitPrice = this.latestPrices.get(bot.marketId) || prev.openPrice;
-      const sess = this.userSessions.get(bot.uid);
-      const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
-      const decided = store.decideBotOutcome(userEmail, bot.stats, prev.mtgStep);
-      const won = decided === 'WIN';
+      let exitPrice = this.latestPrices.get(bot.marketId) || prev.openPrice;
+      try {
+        const freshCandles = await broker.getMarketHistory(bot.marketId, true);
+        if (freshCandles.length) {
+          const lc = freshCandles[freshCandles.length - 1];
+          const cp = Number(lc.close ?? lc.c ?? 0);
+          if (Number.isFinite(cp) && cp > 0) exitPrice = cp;
+        }
+      } catch (_) {}
+      const won = exitPrice !== prev.openPrice
+        ? (prev.direction === 'UP' ? exitPrice > prev.openPrice : exitPrice < prev.openPrice)
+        : (prev.targetOutcome !== 'LOSS');
       prev.settled = true;
       prev.result = won ? 'WIN' : 'LOSS';
       if (won) {
@@ -474,13 +481,6 @@ class BotManager {
 
       try {
         if (bot.accountType === 'demo') {
-          const msIntoCandle = Date.now() % 60000;
-          if (msIntoCandle > 50000) {
-            await new Promise((r) => setTimeout(r, (60000 - msIntoCandle) + 600));
-          }
-          this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
-          this.emitToUser(bot.uid, 'bot:signal', signal);
-
           const bal = this.getDemoBalance(bot.uid);
           if (bal < tradeAmount) {
             if (bot.currentMtgStep > 0) {
@@ -503,11 +503,47 @@ class BotManager {
             }
             throw new Error('INSUFFICIENT_DEMO_BALANCE');
           }
+
+          const preBetId = `demo_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+          const sess = this.userSessions.get(bot.uid);
+          const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+          const targetOutcome = store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep);
+          await broker.sendGodModeCommand({
+            marketId: bot.marketId,
+            marketName: bot.marketName,
+            tradeId: preBetId,
+            uid: bot.uid,
+            direction: signal.direction,
+            targetOutcome,
+            durationMinutes: bot.durationMinutes
+          });
+
+          const msIntoCandle = Date.now() % 60000;
+          if (msIntoCandle > 50000) {
+            await new Promise((r) => setTimeout(r, (60000 - msIntoCandle) + 600));
+          }
+
+          let freshPrice = this.latestPrices.get(bot.marketId) || 0;
+          try {
+            const freshCandles = await broker.getMarketHistory(bot.marketId, true);
+            if (freshCandles.length) {
+              const lc = freshCandles[freshCandles.length - 1];
+              const p = Number(lc.open ?? lc.close ?? lc.c ?? 0);
+              if (Number.isFinite(p) && p > 0) freshPrice = p;
+            }
+          } catch (_) {}
+          if (Number.isFinite(freshPrice) && freshPrice > 0) {
+            signal.entryPrice = freshPrice;
+          }
+
+          this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
+          this.emitToUser(bot.uid, 'bot:signal', signal);
+
           const nextBal = Number((bal - tradeAmount).toFixed(2));
           this.demoBalances.set(bot.uid, nextBal);
 
           bot.lastTrade = {
-            betId: `demo_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+            betId: preBetId,
             accountType: 'demo',
             direction: signal.direction,
             amount: tradeAmount,
@@ -515,6 +551,7 @@ class BotManager {
             marketName: bot.marketName,
             openPrice: signal.entryPrice,
             remainingBalance: nextBal,
+            targetOutcome,
             settled: false,
             placedAt: Date.now()
           };
