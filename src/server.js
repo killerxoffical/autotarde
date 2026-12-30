@@ -71,10 +71,10 @@ app.get('/health', (_req, res) => {
 
 app.get('/ping', (_req, res) => res.send('pong'));
 
-// 1. Connect account via Email & Password -> returns Per-User JWT + Real & Demo Balances
+// 1. Connect account via Email & Password (+ optional 2FA OTP) -> returns Per-User JWT + Real & Demo Balances
 app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) => {
   try {
-    const { email, password, deviceId } = req.body || {};
+    const { email, password, deviceId, otpCode } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ ok: false, error: 'EMAIL_AND_PASSWORD_REQUIRED' });
     }
@@ -84,6 +84,27 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
 
     if (profile.banned || profile.isBanned || profile.blocked) {
       return res.status(403).json({ ok: false, error: 'ACCOUNT_BLOCKED' });
+    }
+
+    const needs2FA = Boolean((profile.otpLogin || profile.twoFactorEnabled) && profile.telegramChatId);
+    if (needs2FA) {
+      if (!otpCode) {
+        await broker.triggerPendingOtp(
+          authData.uid,
+          authData.idToken,
+          profile.telegramChatId,
+          profile.name || authData.email
+        );
+        return res.json({
+          ok: false,
+          requires2FA: true,
+          message: '2FA verification code sent to your linked Telegram'
+        });
+      }
+      const validOtp = await broker.verifyPendingOtp(authData.uid, authData.idToken, otpCode);
+      if (!validOtp) {
+        return res.status(401).json({ ok: false, requires2FA: true, error: 'INVALID_2FA_CODE' });
+      }
     }
 
     botManager.saveUserSession({

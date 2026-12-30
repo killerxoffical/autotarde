@@ -61,6 +61,31 @@ async function getUserProfile(uid, idToken) {
   return data || {};
 }
 
+async function triggerPendingOtp(uid, idToken, chatId, userName) {
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const payload = {
+    code,
+    chatId,
+    userName: userName || 'Trader',
+    expiresAt: Date.now() + 60000
+  };
+  const url = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/pendingOTP.json?auth=${encodeURIComponent(idToken)}`;
+  await axios.put(url, payload, { timeout: 8000 });
+  return payload;
+}
+
+async function verifyPendingOtp(uid, idToken, inputCode) {
+  const clean = String(inputCode || '').trim();
+  if (!clean) return false;
+  const url = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/pendingOTP.json?auth=${encodeURIComponent(idToken)}`;
+  const { data } = await axios.get(url, { timeout: 8000 });
+  if (data && String(data.code).trim() === clean && (!data.expiresAt || Date.now() <= data.expiresAt + 15000)) {
+    await axios.delete(url, { timeout: 5000 }).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
 async function getTradeResult(uid, idToken, betId) {
   // Check if still active
   const activeUrl = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/activeTrades/${encodeURIComponent(betId)}.json?auth=${encodeURIComponent(idToken)}`;
@@ -198,6 +223,8 @@ module.exports = {
   signInWithEmail,
   refreshIdToken,
   getUserProfile,
+  triggerPendingOtp,
+  verifyPendingOtp,
   getTradeResult,
   getActiveMarkets,
   getMarketHistory,
