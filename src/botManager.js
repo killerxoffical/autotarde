@@ -375,14 +375,14 @@ class BotManager {
     if (mtgMode === 'non_mtg') {
       bot.currentMtgStep = 0;
       bot.currentAmount = bot.baseAmount;
-      this.appendLog(bot, `LOSS | Non-MTG mode -> Base $${bot.baseAmount}`);
+      this.appendLog(bot, `LOSS -> Non-MTG (Base $${bot.baseAmount})`);
       return;
     }
 
     if (mtgMode === 'random_mtg' && bot.currentMtgStep === 0 && Math.random() > 0.20) {
       bot.currentMtgStep = 0;
       bot.currentAmount = bot.baseAmount;
-      this.appendLog(bot, `LOSS | Random-MTG skipped -> Base $${bot.baseAmount}`);
+      this.appendLog(bot, `LOSS -> Random-MTG skipped (Base $${bot.baseAmount})`);
       return;
     }
 
