@@ -112,10 +112,13 @@ async function getTradeResult(uid, idToken, betId) {
   const histUrl = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/tradeHistory/${encodeURIComponent(betId)}.json?auth=${encodeURIComponent(idToken)}`;
   const { data: hist } = await axios.get(histUrl, { timeout: 8000 });
   if (hist) {
+    const rawRes = String(hist.result || '').toUpperCase();
+    const profitNum = Number(hist.profit || 0);
+    const normalized = rawRes === 'WIN' || (rawRes !== 'LOSS' && profitNum > 0) ? 'WIN' : 'LOSS';
     return {
       settled: true,
-      result: hist.result || (Number(hist.profit || 0) > 0 ? 'WIN' : 'LOSS'),
-      profit: Number(hist.profit || 0)
+      result: normalized,
+      profit: profitNum
     };
   }
   return { settled: false };
@@ -190,7 +193,10 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
   const now = Date.now();
   const period = Math.floor(now / 60000) * 60000;
   const entryTimestamp = period;
-  const expiryTimestamp = period + 60000 + (durationMinutes * 60000);
+  const msIntoCandle = now - period;
+  const expiryTimestamp = msIntoCandle < 20000
+    ? (period + (durationMinutes * 60000))
+    : (period + 60000 + (durationMinutes * 60000));
   const betId = `at_${now}_${crypto.randomBytes(4).toString('hex')}`;
 
   const normalizedPayoutRate = Number(payoutRate) > 10

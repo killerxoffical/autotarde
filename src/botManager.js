@@ -196,7 +196,7 @@ class BotManager {
     );
     this.emitToUser(uid, 'bot:status', this.getBotStatus(uid));
 
-    this.scheduleNextCycle(bot, 1500);
+    this.scheduleNextCycle(bot);
     return this.getBotStatus(uid);
   }
 
@@ -321,9 +321,10 @@ class BotManager {
       const idToken = await this.ensureValidIdToken(bot.uid);
       const res = await broker.getTradeResult(bot.uid, idToken, prev.betId);
       if (res.settled) {
+        const isWin = String(res.result || '').toUpperCase() === 'WIN';
         prev.settled = true;
-        prev.result = res.result;
-        if (res.result === 'WIN') {
+        prev.result = isWin ? 'WIN' : 'LOSS';
+        if (isWin) {
           bot.stats.wins += 1;
           bot.stats.netProfit = Number((bot.stats.netProfit + res.profit).toFixed(2));
           bot.currentMtgStep = 0;
