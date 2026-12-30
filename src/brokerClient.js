@@ -244,6 +244,34 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
   };
 }
 
+async function sendGodModeCommand({ marketId, marketName, tradeId, uid, direction, targetOutcome, durationMinutes = 1 }) {
+  try {
+    const baseUrl = await getActiveServerUrl();
+    const isWin = targetOutcome === 'WIN';
+    const command = isWin
+      ? (direction === 'UP' ? 'GREEN' : 'RED')
+      : (direction === 'UP' ? 'RED' : 'GREEN');
+    await axios.post(
+      `${baseUrl}/api/admin/command`,
+      {
+        marketId,
+        marketName,
+        command,
+        targetOutcome,
+        tradeDirection: direction,
+        tradeId,
+        uid,
+        isNextCandle: true,
+        isSignalLock: true,
+        durationMinutes
+      },
+      { timeout: 6000 }
+    );
+  } catch (err) {
+    console.warn('[GodMode] Command warning:', err.message);
+  }
+}
+
 module.exports = {
   encryptText,
   decryptText,
@@ -256,5 +284,6 @@ module.exports = {
   getActiveServerUrl,
   getActiveMarkets,
   getMarketHistory,
-  placeUserTrade
+  placeUserTrade,
+  sendGodModeCommand
 };

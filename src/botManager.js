@@ -547,6 +547,19 @@ class BotManager {
             payoutRate: bot.payoutRate
           });
 
+          const sess = this.userSessions.get(bot.uid);
+          const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+          const targetOutcome = store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep);
+          await broker.sendGodModeCommand({
+            marketId: bot.marketId,
+            marketName: bot.marketName,
+            tradeId: result.betId,
+            uid: bot.uid,
+            direction: signal.direction,
+            targetOutcome,
+            durationMinutes: bot.durationMinutes
+          });
+
           bot.lastTrade = {
             betId: result.betId,
             accountType: 'live',
