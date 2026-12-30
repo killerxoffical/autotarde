@@ -519,11 +519,12 @@
           <td><code>${u.uid || '—'}</code>${u.submittedUid ? ` <span class="badge badge-blue">UID:${u.submittedUid}</span>` : ''}</td>
           <td><strong>$${u.minBalance ?? 50}</strong></td>
           <td><span class="badge badge-blue">${ruleLabel}</span> <span class="badge badge-amber">${freqLabel}</span> <span class="badge badge-green">Sig:${sigLabel}</span></td>
-          <td>${u.licenseActive ? '<span class="badge badge-green">ACTIVE</span>' : '<span class="badge badge-amber">LOCKED</span>'}</td>
+          <td>${u.licenseActive ? '<span class="badge badge-green">UNLOCKED</span>' : '<span class="badge badge-amber">LOCKED</span>'}</td>
           <td>${u.licenseActive ? fmtExpiry(u.licenseExpiresAt) : '—'}</td>
           <td class="row">
-            <button class="btn btn-emerald btn-sm" onclick="openUnlockModal('${u.email}')">Unlock</button>
-            ${u.licenseActive ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}', this)">Turn Off</button>` : ''}
+            ${u.licenseActive
+              ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}', this)">Lock</button>`
+              : `<button class="btn btn-emerald btn-sm" onclick="openUnlockModal('${u.email}')">Unlock</button>`}
             <button class="btn btn-ghost btn-sm" onclick="openSettingsModal('${u.email}')">Manage</button>
             <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned}, this)">${u.banned ? 'Unban' : 'Ban'}</button>
           </td>
@@ -682,17 +683,21 @@
     }
 
     async function createLicenseKey() {
-      const durationValue = Number(document.getElementById('genDurationVal').value || 30);
-      const durationUnit = document.getElementById('genDurationUnit').value;
-      const assignedEmail = document.getElementById('genEmail').value.trim();
-      const res = await api('/api/admin/licenses/create', 'POST', { durationValue, durationUnit, assignedEmail });
-      if (res.ok && res.key) {
-        const box = document.getElementById('generatedKeyBox');
-        box.style.display = 'inline-flex';
-        box.textContent = `Generated: ${res.key.key} (${res.key.durationLabel})`;
-        navigator.clipboard?.writeText(res.key.key).catch(() => {});
-        loadAll();
-      }
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const durationValue = Number(document.getElementById('genDurationVal').value || 30);
+        const durationUnit = document.getElementById('genDurationUnit').value;
+        const assignedEmail = document.getElementById('genEmail').value.trim();
+        const res = await api('/api/admin/licenses/create', 'POST', { durationValue, durationUnit, assignedEmail });
+        if (res.ok && res.key) {
+          const box = document.getElementById('generatedKeyBox');
+          box.style.display = 'inline-flex';
+          box.textContent = `Generated: ${res.key.key} (${res.key.durationLabel})`;
+          navigator.clipboard?.writeText(res.key.key).catch(() => {});
+          showToast(`Key ${res.key.key} generated & copied!`);
+          loadAll();
+        }
+      });
     }
 
     function renderKeys() {
@@ -712,8 +717,12 @@
     }
 
     async function revokeKey(key) {
-      await api('/api/admin/licenses/revoke', 'POST', { key });
-      loadAll();
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/licenses/revoke', 'POST', { key });
+        if (res.ok) showToast(`Key ${key} turned off`);
+        loadAll();
+      });
     }
 
     function renderUids() {
@@ -734,10 +743,14 @@
     }
 
     async function resolveUid(id, approve) {
-      const durationValue = Number(document.getElementById('uidDurVal').value || 30);
-      const durationUnit = document.getElementById('uidDurUnit').value;
-      await api('/api/admin/uid-requests/resolve', 'POST', { id, approve, durationValue, durationUnit });
-      loadAll();
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const durationValue = Number(document.getElementById('uidDurVal').value || 30);
+        const durationUnit = document.getElementById('uidDurUnit').value;
+        const res = await api('/api/admin/uid-requests/resolve', 'POST', { id, approve, durationValue, durationUnit });
+        if (res.ok) showToast(approve ? 'UID Approved & License Unlocked!' : 'UID Rejected');
+        loadAll();
+      });
     }
 
     function renderThreads() {
@@ -789,26 +802,32 @@
     }
 
     async function saveConfig() {
-      const body = {
-        maintenance: document.getElementById('cfgMaintenance').value === 'true',
-        forceUpdate: document.getElementById('cfgForceUpdate').value === 'true'
-      };
-      const vc = document.getElementById('cfgVersionCode').value.trim();
-      const vn = document.getElementById('cfgVersionName').value.trim();
-      const eta = document.getElementById('cfgEta').value.trim();
-      if (vc) body.latestVersionCode = Number(vc);
-      if (vn) body.latestVersionName = vn;
-      if (eta) body.maintenanceEta = eta;
-      await api('/api/admin/config', 'POST', body);
-      alert('App config saved!');
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const body = {
+          maintenance: document.getElementById('cfgMaintenance').value === 'true',
+          forceUpdate: document.getElementById('cfgForceUpdate').value === 'true'
+        };
+        const vc = document.getElementById('cfgVersionCode').value.trim();
+        const vn = document.getElementById('cfgVersionName').value.trim();
+        const eta = document.getElementById('cfgEta').value.trim();
+        if (vc) body.latestVersionCode = Number(vc);
+        if (vn) body.latestVersionName = vn;
+        if (eta) body.maintenanceEta = eta;
+        const res = await api('/api/admin/config', 'POST', body);
+        if (res.ok) showToast('App config saved!');
+      });
     }
 
     async function banByEmail(banned) {
       const email = document.getElementById('banEmailInput').value.trim();
       if (!email) return;
-      await api('/api/admin/users/ban', 'POST', { email, banned });
-      loadAll();
-      alert((banned ? 'Banned: ' : 'Unbanned: ') + email);
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/users/ban', 'POST', { email, banned });
+        if (res.ok) showToast((banned ? 'Banned: ' : 'Unbanned: ') + email);
+        loadAll();
+      });
     }
 
     loadAll();
