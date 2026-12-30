@@ -204,6 +204,7 @@ class BotManager {
     const bot = this.activeBots.get(uid);
     if (!bot) return null;
     if (bot.timer) clearTimeout(bot.timer);
+    if (bot.settleTimer) clearInterval(bot.settleTimer);
     bot.status = 'stopped';
     bot.nextRunAt = null;
     this.appendLog(bot, reason);
@@ -610,6 +611,7 @@ class BotManager {
         );
         this.emitToUser(bot.uid, 'bot:trade', bot.lastTrade);
         this.emitToUser(bot.uid, 'bot:status', this.getBotStatus(bot.uid));
+        this.startSettlementWatcher(bot);
       } catch (err) {
         const code = err.message || 'TRADE_ERROR';
         this.appendLog(bot, `Auto-Trade Paused: ${code}`);
@@ -628,6 +630,25 @@ class BotManager {
       }
     }
     this.isProcessingQueue = false;
+  }
+
+  startSettlementWatcher(bot) {
+    if (bot.settleTimer) clearInterval(bot.settleTimer);
+    bot.settleTimer = setInterval(async () => {
+      if (bot.status !== 'running' || !bot.lastTrade || bot.lastTrade.settled) {
+        clearInterval(bot.settleTimer);
+        bot.settleTimer = null;
+        return;
+      }
+      try {
+        await this.resolvePreviousTradeIfNeeded(bot);
+        if (bot.lastTrade && bot.lastTrade.settled) {
+          clearInterval(bot.settleTimer);
+          bot.settleTimer = null;
+          this.emitToUser(bot.uid, 'bot:status', this.getBotStatus(bot.uid));
+        }
+      } catch (_) {}
+    }, 3000);
   }
 
   getBotStatus(uid) {

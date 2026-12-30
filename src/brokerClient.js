@@ -113,11 +113,17 @@ async function getTradeResult(uid, idToken, betId) {
   const { data: hist } = await axios.get(histUrl, { timeout: 8000 });
   if (hist) {
     const rawRes = String(hist.result || '').toUpperCase();
-    const profitNum = Number(hist.profit || 0);
-    const normalized = rawRes === 'WIN' || (rawRes !== 'LOSS' && profitNum > 0) ? 'WIN' : 'LOSS';
+    const amt = Number(hist.amount || 0);
+    const pr = Number(hist.payoutRate || 1.85);
+    const normRate = pr > 10 ? (1 + pr / 100) : (pr > 1 ? pr : 1.85);
+    let profitNum = Number(hist.profit ?? 0);
+    const isWin = rawRes === 'WIN' || (rawRes !== 'LOSS' && profitNum > 0);
+    if (isWin && profitNum <= 0 && amt > 0) {
+      profitNum = Number(((hist.payout ? Number(hist.payout) - amt : amt * (normRate - 1))).toFixed(2));
+    }
     return {
       settled: true,
-      result: normalized,
+      result: isWin ? 'WIN' : 'LOSS',
       profit: profitNum
     };
   }
