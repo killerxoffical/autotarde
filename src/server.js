@@ -12,6 +12,7 @@ const broker = require('./brokerClient');
 const botManager = require('./botManager');
 const dbClient = require('./dbClient');
 const store = require('./store');
+const telegramBot = require('./telegramBot');
 
 process.on('uncaughtException', (err) => console.error('[UncaughtException]', err));
 process.on('unhandledRejection', (err) => console.error('[UnhandledRejection]', err));
@@ -269,6 +270,29 @@ app.post('/api/admin/users/bulk-bot-control', requireAdmin, (req, res) => {
   if (!botControl) return res.status(400).json({ ok: false, error: 'BOT_CONTROL_REQUIRED' });
   const updated = store.applyBotControlToAllUsers(botControl);
   res.json({ ok: true, updated });
+});
+
+// Admin Telegram Bot Config & Broadcast
+app.get('/api/admin/telegram', requireAdmin, (_req, res) => {
+  const users = Array.from(store.telegramUsers.values()).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  res.json({
+    ok: true,
+    adminChatId: store.telegramConfig.adminChatId || '',
+    totalUsers: users.length,
+    users
+  });
+});
+
+app.post('/api/admin/telegram/config', requireAdmin, (req, res) => {
+  const adminChatId = store.setTelegramAdminChatId(req.body?.adminChatId || '');
+  res.json({ ok: true, adminChatId });
+});
+
+app.post('/api/admin/telegram/broadcast', requireAdmin, async (req, res) => {
+  const message = String(req.body?.message || '').trim();
+  if (!message) return res.status(400).json({ ok: false, error: 'MESSAGE_REQUIRED' });
+  const result = await telegramBot.broadcastToAll(message);
+  res.json({ ok: true, ...result });
 });
 
 app.get('/api/admin/licenses', requireAdmin, (_req, res) => {
@@ -690,4 +714,6 @@ wss.on('connection', (ws, req) => {
 server.listen(config.PORT, () => {
   console.log(`[LOSS TARDE] Engine running on port ${config.PORT}`);
   botManager.startMarketFeed();
+  telegramBot.setVersionResolver(() => dynamicConfig.latestVersionName);
+  telegramBot.start();
 });

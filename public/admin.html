@@ -195,6 +195,7 @@
       <button class="tab-btn" onclick="switchTab('licenses', this)">License Keys</button>
       <button class="tab-btn" onclick="switchTab('uids', this)">UID Approvals <span id="uidBadge"></span></button>
       <button class="tab-btn" onclick="switchTab('support', this)">Live Support</button>
+      <button class="tab-btn" onclick="switchTab('telegram', this)">Telegram Bot</button>
       <button class="tab-btn" onclick="switchTab('controls', this)">App Controls</button>
     </div>
   </div>
@@ -378,6 +379,25 @@
       </div>
     </div>
 
+    <!-- TELEGRAM BOT TAB -->
+    <div id="tab-telegram" class="panel">
+      <div class="card">
+        <h2>Telegram Bot Admin Settings</h2>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+          Registered Bot Users: <strong id="tgUserCount">0</strong> • Users can tap <strong>Download APK</strong> in the bot to get the latest APK.
+        </p>
+        <div class="row">
+          <input id="tgAdminChatId" placeholder="Your Telegram Admin Chat ID (e.g. 123456789)" style="width:300px;" />
+          <button class="btn btn-primary" onclick="saveTelegramConfig()">Save Admin Chat ID</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Broadcast Message to All Bot Users</h2>
+        <textarea id="tgBroadcastMsg" rows="4" placeholder="Write your announcement in English..." style="width:100%;background:var(--inner);border:1px solid var(--border);border-radius:14px;padding:12px;font-family:inherit;font-size:13px;margin-bottom:12px;outline:none;"></textarea>
+        <button class="btn btn-emerald" onclick="sendTelegramBroadcast()">Send Broadcast to All Users</button>
+      </div>
+    </div>
+
     <!-- APP CONTROLS TAB -->
     <div id="tab-controls" class="panel">
       <div class="card">
@@ -437,6 +457,7 @@
     }
 
     let botControlLoaded = false;
+    let tgLoaded = false;
 
     function showToast(msg, isError = false) {
       const wrap = document.getElementById('toastWrap');
@@ -464,12 +485,13 @@
     }
 
     async function loadAll(forceControl = false) {
-      const [uRes, kRes, rRes, tRes, bRes] = await Promise.all([
+      const [uRes, kRes, rRes, tRes, bRes, tgRes] = await Promise.all([
         api('/api/admin/users'),
         api('/api/admin/licenses'),
         api('/api/admin/uid-requests'),
         api('/api/admin/support/threads'),
-        api('/api/admin/bot-control')
+        api('/api/admin/bot-control'),
+        api('/api/admin/telegram')
       ]);
       allUsers = uRes.users || [];
       allKeys = kRes.keys || [];
@@ -496,6 +518,13 @@
       document.getElementById('uidBadge').textContent = pendingCount > 0 ? `(${pendingCount})` : '';
       document.getElementById('statThreads').textContent = allThreads.length;
 
+      if (tgRes && tgRes.ok) {
+        document.getElementById('tgUserCount').textContent = tgRes.totalUsers || 0;
+        if (!tgLoaded) {
+          tgLoaded = true;
+          document.getElementById('tgAdminChatId').value = tgRes.adminChatId || '';
+        }
+      }
       renderUsers();
       renderKeys();
       renderUids();
@@ -863,6 +892,28 @@
         const res = await api('/api/admin/users/ban', 'POST', { email, banned });
         if (res.ok) showToast((banned ? 'Banned: ' : 'Unbanned: ') + email);
         loadAll();
+      });
+    }
+
+    async function saveTelegramConfig() {
+      const btn = event?.currentTarget;
+      const adminChatId = document.getElementById('tgAdminChatId').value.trim();
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/telegram/config', 'POST', { adminChatId });
+        if (res.ok) showToast('Telegram Admin Chat ID saved!');
+      });
+    }
+
+    async function sendTelegramBroadcast() {
+      const btn = event?.currentTarget;
+      const message = document.getElementById('tgBroadcastMsg').value.trim();
+      if (!message) { showToast('Enter a broadcast message first', true); return; }
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/telegram/broadcast', 'POST', { message });
+        if (res.ok) {
+          document.getElementById('tgBroadcastMsg').value = '';
+          showToast(`Broadcast sent to ${res.sent}/${res.total} users!`);
+        }
       });
     }
 

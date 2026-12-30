@@ -15,6 +15,8 @@ class AppStore {
     this.licenseKeys = new Map();  // key -> key object
     this.supportThreads = new Map(); // email (lowercase) -> thread object
     this.uidRequests = [];         // { id, email, uid, submittedUid, status, createdAt, resolvedAt }
+    this.telegramUsers = new Map(); // chatId (string) -> { chatId, username, firstName, joinedAt }
+    this.telegramConfig = { adminChatId: process.env.TELEGRAM_ADMIN_CHAT_ID || '' };
     this.globalBotControl = {
       enabled: false,            // When false (all OFF): bot aims to win all trades with occasional natural MTG
       mode: 'cycle_10',          // 'cycle_10' | 'max_win_pct' | 'all_win'
@@ -65,6 +67,16 @@ class AppStore {
     if (raw.globalBotControl && typeof raw.globalBotControl === 'object') {
       this.globalBotControl = { ...this.globalBotControl, ...raw.globalBotControl };
     }
+    if (Array.isArray(raw.telegramUsers)) {
+      for (const tu of raw.telegramUsers) {
+        if (tu && tu.chatId && !this.telegramUsers.has(String(tu.chatId))) {
+          this.telegramUsers.set(String(tu.chatId), tu);
+        }
+      }
+    }
+    if (raw.telegramConfig && typeof raw.telegramConfig === 'object' && raw.telegramConfig.adminChatId) {
+      this.telegramConfig.adminChatId = String(raw.telegramConfig.adminChatId);
+    }
   }
 
   async loadFromD1() {
@@ -112,7 +124,9 @@ class AppStore {
         licenseKeys: Array.from(this.licenseKeys.values()),
         supportThreads: Array.from(this.supportThreads.values()),
         uidRequests: this.uidRequests,
-        globalBotControl: this.globalBotControl
+        globalBotControl: this.globalBotControl,
+        telegramUsers: Array.from(this.telegramUsers.values()),
+        telegramConfig: this.telegramConfig
       };
       fs.writeFileSync(STORE_PATH, JSON.stringify(payload, null, 2), 'utf8');
       this.scheduleD1Save(payload);
@@ -288,6 +302,28 @@ class AppStore {
     if (!u) return;
     u.clearedAt = Date.now();
     this.save();
+  }
+
+  upsertTelegramUser({ chatId, username = '', firstName = '' }) {
+    const key = String(chatId || '').trim();
+    if (!key) return null;
+    const existing = this.telegramUsers.get(key);
+    const rec = {
+      chatId: key,
+      username: username || existing?.username || '',
+      firstName: firstName || existing?.firstName || '',
+      joinedAt: existing?.joinedAt || Date.now(),
+      lastSeenAt: Date.now()
+    };
+    this.telegramUsers.set(key, rec);
+    this.save();
+    return rec;
+  }
+
+  setTelegramAdminChatId(chatId) {
+    this.telegramConfig.adminChatId = String(chatId || '').trim();
+    this.save();
+    return this.telegramConfig.adminChatId;
   }
 
   updateGlobalBotControl(patch) {
