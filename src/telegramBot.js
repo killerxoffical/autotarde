@@ -10,6 +10,12 @@ const APK_PATH = path.join(__dirname, '..', 'public', 'app-release.apk');
 let offset = 0;
 let polling = false;
 let getLatestVersionName = () => '1.9.7';
+const pendingBroadcastAdmins = new Set();
+
+function isAdminChat(chatId) {
+  const adminId = String(store.telegramConfig.adminChatId || '').trim();
+  return Boolean(adminId && String(chatId) === adminId);
+}
 
 function setVersionResolver(fn) {
   if (typeof fn === 'function') getLatestVersionName = fn;
@@ -22,20 +28,25 @@ async function callTg(method, payload) {
 
 async function sendWelcome(chatId, firstName = '') {
   const greeting = firstName ? `Hello ${firstName},` : 'Hello,';
+  const isAdmin = isAdminChat(chatId);
   const text =
     `${greeting}\n\n` +
     `🚀 <b>Welcome to ZERO TRADE!</b>\n\n` +
     `Your automated trading companion with real-time market signals, smart risk management, and instant execution.\n\n` +
-    `Tap the button below to download the official Android APK:`;
+    (isAdmin
+      ? `👑 <b>Admin Mode Active</b> — Tap <b>📢 Send Announcement</b> anytime to message all users.`
+      : `Tap the button below to download the official Android APK:`);
+
+  const keyboardRows = isAdmin
+    ? [[{ text: '📲 Download APK' }, { text: '📢 Send Announcement' }]]
+    : [[{ text: '📲 Download APK' }]];
 
   await callTg('sendMessage', {
     chat_id: chatId,
     text,
     parse_mode: 'HTML',
     reply_markup: {
-      keyboard: [
-        [{ text: '📲 Download APK' }]
-      ],
+      keyboard: keyboardRows,
       resize_keyboard: true
     }
   });
@@ -189,8 +200,36 @@ async function handleUpdate(upd) {
       firstName: from.first_name || ''
     });
 
-    const adminId = String(store.telegramConfig.adminChatId || '').trim();
-    if (adminId && String(chatId) === adminId && text.startsWith('/broadcast ')) {
+    const isAdmin = isAdminChat(chatId);
+    if (isAdmin && text === '📢 Send Announcement') {
+      pendingBroadcastAdmins.add(String(chatId));
+      await callTg('sendMessage', {
+        chat_id: chatId,
+        text: '📢 <b>Admin Announcement</b>\n\nSend the message you want to broadcast to all users.\nSend /cancel to cancel.',
+        parse_mode: 'HTML'
+      });
+      return;
+    }
+
+    if (isAdmin && pendingBroadcastAdmins.has(String(chatId))) {
+      if (text === '/cancel') {
+        pendingBroadcastAdmins.delete(String(chatId));
+        await callTg('sendMessage', { chat_id: chatId, text: '❌ Announcement cancelled.' });
+        return;
+      }
+      if (text && text !== '/start' && text !== '📲 Download APK') {
+        pendingBroadcastAdmins.delete(String(chatId));
+        const res = await broadcastToAll(text);
+        await callTg('sendMessage', {
+          chat_id: chatId,
+          text: `✅ <b>Announcement Sent!</b>\n\nSent: ${res.sent}\nFailed: ${res.failed}\nTotal Users: ${res.total}`,
+          parse_mode: 'HTML'
+        });
+        return;
+      }
+    }
+
+    if (isAdmin && text.startsWith('/broadcast ')) {
       const body = text.slice('/broadcast '.length).trim();
       if (!body) {
         await callTg('sendMessage', { chat_id: chatId, text: 'Usage: /broadcast Your message here' });
@@ -199,7 +238,8 @@ async function handleUpdate(upd) {
       const res = await broadcastToAll(body);
       await callTg('sendMessage', {
         chat_id: chatId,
-        text: `✅ Broadcast completed.\nSent: ${res.sent}\nFailed: ${res.failed}\nTotal Users: ${res.total}`
+        text: `✅ <b>Announcement Sent!</b>\n\nSent: ${res.sent}\nFailed: ${res.failed}\nTotal Users: ${res.total}`,
+        parse_mode: 'HTML'
       });
       return;
     }
