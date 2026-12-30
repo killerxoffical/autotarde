@@ -168,7 +168,7 @@ async function getMarketHistory(marketId) {
   return candles;
 }
 
-async function placeUserTrade({ uid, idToken, marketId, marketName, direction, amount, durationMinutes, openPrice, payoutRate }) {
+async function placeUserTrade({ uid, idToken, marketId, marketName, direction, amount, durationMinutes, openPrice, payoutRate, betId: customBetId }) {
   const profile = await getUserProfile(uid, idToken);
   if (!profile) {
     throw new Error('USER_PROFILE_NOT_FOUND');
@@ -197,7 +197,7 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
   const expiryTimestamp = msIntoCandle < 20000
     ? (period + (durationMinutes * 60000))
     : (period + 60000 + (durationMinutes * 60000));
-  const betId = `at_${now}_${crypto.randomBytes(4).toString('hex')}`;
+  const betId = customBetId || `at_${now}_${crypto.randomBytes(4).toString('hex')}`;
 
   const normalizedPayoutRate = Number(payoutRate) > 10
     ? Number((1 + Number(payoutRate) / 100).toFixed(2))
@@ -267,7 +267,7 @@ async function sendGodModeCommand({ marketId, marketName, tradeId, uid, directio
         tradeDirection: direction,
         tradeId,
         uid,
-        isNextCandle: true,
+        isNextCandle: false,
         isSignalLock: true,
         durationMinutes
       },

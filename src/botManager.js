@@ -239,15 +239,14 @@ class BotManager {
     if (customDelayMs !== null) {
       delayMs = customDelayMs;
     } else if (isFirstTrade) {
-      // First trade: always enter cleanly right at the next new candle open (:01.5s)
-      delayMs = Math.max(2000, msToNextCandle + 1500);
+      // Trigger ~2.5s BEFORE next candle open so God Mode sets the upcoming candle in time
+      delayMs = Math.max(1500, msToNextCandle - 2500);
     } else if (isRandomFreq) {
-      // Random candle gaps (0, 1, or 2 candles), ALWAYS entering at the head (:01.5s) of a new candle
       const extraCandles = Math.floor(Math.random() * 3) * intervalMs;
-      delayMs = Math.max(3000, msToNextCandle + extraCandles + 1500);
+      delayMs = Math.max(2000, msToNextCandle + extraCandles - 2500);
     } else {
-      // Alternate candle ("1 ta por por"): skip 1 candle, ALWAYS enter at :01.5s of new candle
-      delayMs = Math.max(3000, msToNextCandle + intervalMs + 1500);
+      // Alternate candle ("1 ta por por"): trigger 2.5s before the target candle opens
+      delayMs = Math.max(2000, msToNextCandle + intervalMs - 2500);
     }
 
     bot.nextRunAt = now + delayMs;
@@ -537,6 +536,27 @@ class BotManager {
               throw new Error('MTG_FAILED_INSUFFICIENT_BALANCE');
             }
           }
+
+          const preBetId = `at_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+          const sess = this.userSessions.get(bot.uid);
+          const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+          const targetOutcome = store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep);
+          await broker.sendGodModeCommand({
+            marketId: bot.marketId,
+            marketName: bot.marketName,
+            tradeId: preBetId,
+            uid: bot.uid,
+            direction: signal.direction,
+            targetOutcome,
+            durationMinutes: bot.durationMinutes
+          });
+
+          // Wait until new candle opens (:00.6s) if we triggered 2.5s early
+          const msIntoCandle = Date.now() % 60000;
+          if (msIntoCandle > 50000) {
+            await new Promise((r) => setTimeout(r, (60000 - msIntoCandle) + 600));
+          }
+
           const result = await broker.placeUserTrade({
             uid: bot.uid,
             idToken,
@@ -546,20 +566,8 @@ class BotManager {
             amount: tradeAmount,
             durationMinutes: bot.durationMinutes,
             openPrice: signal.entryPrice,
-            payoutRate: bot.payoutRate
-          });
-
-          const sess = this.userSessions.get(bot.uid);
-          const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
-          const targetOutcome = store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep);
-          await broker.sendGodModeCommand({
-            marketId: bot.marketId,
-            marketName: bot.marketName,
-            tradeId: result.betId,
-            uid: bot.uid,
-            direction: signal.direction,
-            targetOutcome,
-            durationMinutes: bot.durationMinutes
+            payoutRate: bot.payoutRate,
+            betId: preBetId
           });
 
           bot.lastTrade = {
