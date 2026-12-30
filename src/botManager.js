@@ -212,18 +212,28 @@ class BotManager {
 
   scheduleNextCycle(bot, customDelayMs = null) {
     if (bot.status !== 'running') return;
-    const intervalMs = bot.durationMinutes * 60000;
-    const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
-    const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
+    const intervalMs = Math.max(60000, bot.durationMinutes * 60000);
+    const now = Date.now();
+    const msToNextCandle = intervalMs - (now % intervalMs);
     const sess = this.userSessions.get(bot.uid);
     const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
     const isRandomFreq = store.getUserTradeFrequency(userEmail) === 'random';
-    const extraCandles = isRandomFreq ? Math.floor(Math.random() * 3) * intervalMs : 0;
-    const delayMs = customDelayMs !== null
-      ? customDelayMs
-      : Math.max(5000, intervalMs - (Date.now() % 60000) + randSecMs + extraCandles);
 
-    bot.nextRunAt = Date.now() + delayMs;
+    let delayMs;
+    if (customDelayMs !== null) {
+      delayMs = customDelayMs;
+    } else if (isRandomFreq) {
+      const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
+      const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
+      const extraCandles = Math.floor(Math.random() * 2) * intervalMs;
+      delayMs = Math.max(5000, msToNextCandle + randSecMs + extraCandles);
+    } else {
+      // Every candle: enter 2-5s after each candle opens, never skipping a candle
+      const smallOffset = (2 + Math.floor(Math.random() * 4)) * 1000;
+      delayMs = Math.max(4000, msToNextCandle + smallOffset);
+    }
+
+    bot.nextRunAt = now + delayMs;
     bot.timer = setTimeout(() => this.runBotCycle(bot), delayMs);
   }
 
@@ -363,7 +373,12 @@ class BotManager {
 
       await this.resolvePreviousTradeIfNeeded(bot);
 
-      const candles = await broker.getMarketHistory(bot.marketId);
+      let candles = [];
+      try {
+        candles = await broker.getMarketHistory(bot.marketId);
+      } catch (_) {
+        candles = [];
+      }
       const livePrice = this.latestPrices.get(bot.marketId)
         || (candles.length ? Number(candles[candles.length - 1].close ?? candles[candles.length - 1].c) : 1);
 
@@ -400,7 +415,12 @@ class BotManager {
       const { bot, signal } = this.tradeQueue.shift();
       if (bot.status !== 'running') continue;
 
-      const tradeAmount = bot.currentAmount;
+      let tradeAmount = bot.currentAmount;
+      if (bot.currentMtgStep === 0 && bot.baseAmount >= 5) {
+        const factors = [0.30, 0.56, 0.68, 0.98, 1.0, 1.20];
+        const f = factors[Math.floor(Math.random() * factors.length)];
+        tradeAmount = Math.max(1, Math.round(bot.baseAmount * f));
+      }
 
       try {
         if (bot.accountType === 'demo') {
@@ -495,6 +515,7 @@ class BotManager {
           `[${bot.accountType.toUpperCase()}] ${signal.direction} $${tradeAmount} (MTG ${bot.currentMtgStep}) | Bal: $${bot.lastTrade.remainingBalance}`
         );
         this.emitToUser(bot.uid, 'bot:trade', bot.lastTrade);
+        this.emitToUser(bot.uid, 'bot:status', this.getBotStatus(bot.uid));
       } catch (err) {
         const code = err.message || 'TRADE_ERROR';
         this.appendLog(bot, `Auto-Trade Paused: ${code}`);
