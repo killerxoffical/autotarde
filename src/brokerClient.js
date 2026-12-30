@@ -61,6 +61,25 @@ async function getUserProfile(uid, idToken) {
   return data || {};
 }
 
+async function getTradeResult(uid, idToken, betId) {
+  // Check if still active
+  const activeUrl = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/activeTrades/${encodeURIComponent(betId)}.json?auth=${encodeURIComponent(idToken)}`;
+  const { data: active } = await axios.get(activeUrl, { timeout: 8000 });
+  if (active) return { settled: false };
+
+  // Check trade history for settlement result
+  const histUrl = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/tradeHistory/${encodeURIComponent(betId)}.json?auth=${encodeURIComponent(idToken)}`;
+  const { data: hist } = await axios.get(histUrl, { timeout: 8000 });
+  if (hist) {
+    return {
+      settled: true,
+      result: hist.result || (Number(hist.profit || 0) > 0 ? 'WIN' : 'LOSS'),
+      profit: Number(hist.profit || 0)
+    };
+  }
+  return { settled: false };
+}
+
 async function getActiveMarkets(forceRefresh = false) {
   const now = Date.now();
   if (!forceRefresh && marketsCache.data.length > 0 && now - marketsCache.fetchedAt < 60000) {
@@ -140,7 +159,7 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
     market: marketName || marketId,
     marketId,
     resolveOnNextOpen: false,
-    source: 'autotarde'
+    source: 'loss-tarde'
   };
 
   const updates = {};
@@ -168,6 +187,7 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
   return {
     betId,
     betData,
+    expiryTimestamp,
     remainingBalance: nextRealBalance + nextBonusBalance
   };
 }
@@ -178,6 +198,7 @@ module.exports = {
   signInWithEmail,
   refreshIdToken,
   getUserProfile,
+  getTradeResult,
   getActiveMarkets,
   getMarketHistory,
   placeUserTrade

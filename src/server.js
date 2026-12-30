@@ -17,7 +17,7 @@ app.use(helmet());
 app.use(cors());
 app.use(express.json({ limit: '64kb' }));
 
-// Simple IP rate limiter (no extra dependency needed)
+// Simple IP rate limiter
 const rateMap = new Map();
 function rateLimit(maxPerMin = 60) {
   return (req, res, next) => {
@@ -37,7 +37,6 @@ function rateLimit(maxPerMin = 60) {
   };
 }
 
-// Optional client integrity header check
 function checkAppHeader(req, res, next) {
   if (config.APP_CLIENT_ID && req.headers['x-app-client'] !== config.APP_CLIENT_ID) {
     return res.status(403).json({ ok: false, error: 'INVALID_CLIENT' });
@@ -45,7 +44,6 @@ function checkAppHeader(req, res, next) {
   next();
 }
 
-// Per-user JWT authentication middleware (no static master API key in app)
 function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
@@ -60,10 +58,11 @@ function requireAuth(req, res, next) {
   }
 }
 
-// Keep-alive endpoints for Render Free + Cron Job (cron-job.org / UptimeRobot)
+// Keep-alive endpoints for Render Free + Cron Job
 app.get('/health', (_req, res) => {
   res.json({
     ok: true,
+    service: 'loss-tarde-engine',
     uptimeSec: Math.floor(process.uptime()),
     ...botManager.getStats()
   });
@@ -71,7 +70,7 @@ app.get('/health', (_req, res) => {
 
 app.get('/ping', (_req, res) => res.send('pong'));
 
-// 1. Connect user broker account via Email & Password -> returns Per-User JWT
+// 1. Connect account via Email & Password -> returns Per-User JWT + Real & Demo Balances
 app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) => {
   try {
     const { email, password, deviceId } = req.body || {};
@@ -103,6 +102,7 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
 
     const realBal = Number(profile.realBalance ?? profile.balance ?? 0);
     const bonusBal = Number(profile.bonusBalance ?? 0);
+    const demoBal = botManager.getDemoBalance(authData.uid);
 
     return res.json({
       ok: true,
@@ -110,9 +110,11 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
       user: {
         uid: authData.uid,
         email: authData.email,
-        balance: realBal + bonusBal,
         realBalance: realBal,
-        bonusBalance: bonusBal
+        bonusBalance: bonusBal,
+        liveBalance: realBal + bonusBal,
+        demoBalance: demoBal,
+        minTradeAmount: 1
       }
     });
   } catch (err) {
@@ -124,7 +126,7 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
   }
 });
 
-// 2. Get cached active markets (shared cache so main broker is never spammed)
+// 2. Get cached active markets
 app.get('/api/markets', rateLimit(60), checkAppHeader, requireAuth, async (_req, res) => {
   try {
     const markets = await broker.getActiveMarkets();
@@ -134,23 +136,53 @@ app.get('/api/markets', rateLimit(60), checkAppHeader, requireAuth, async (_req,
   }
 });
 
-// 3. Start Auto-Trade Bot for the user's selected market
+// 3. Start Auto-Trade Bot (supports Real/Demo, Min Trade check, MTG steps & multiplier)
 app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (req, res) => {
   try {
-    const { marketId, marketName, amount, durationMinutes } = req.body || {};
+    const {
+      marketId,
+      marketName,
+      amount,
+      durationMinutes,
+      accountType = 'live',
+      mtgSteps = 0,
+      mtgMultiplier = 2.0
+    } = req.body || {};
+
     const tradeAmount = Number(amount);
-    if (!marketId || !Number.isFinite(tradeAmount) || tradeAmount <= 0) {
-      return res.status(400).json({ ok: false, error: 'INVALID_MARKET_OR_AMOUNT' });
+    if (!marketId || !Number.isFinite(tradeAmount) || tradeAmount < 1) {
+      return res.status(400).json({ ok: false, error: 'MIN_TRADE_AMOUNT_IS_1' });
+    }
+
+    const mode = accountType === 'demo' ? 'demo' : 'live';
+
+    // Pre-check balance before starting bot
+    if (mode === 'demo') {
+      const demoBal = botManager.getDemoBalance(req.user.uid);
+      if (demoBal < tradeAmount) {
+        return res.status(400).json({ ok: false, error: 'INSUFFICIENT_DEMO_BALANCE' });
+      }
+    } else {
+      const idToken = await botManager.ensureValidIdToken(req.user.uid);
+      const profile = await broker.getUserProfile(req.user.uid, idToken);
+      const liveBal = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+      if (liveBal < tradeAmount) {
+        return res.status(400).json({ ok: false, error: 'INSUFFICIENT_LIVE_BALANCE' });
+      }
     }
 
     const markets = await broker.getActiveMarkets();
     const matched = markets.find((m) => m.id === marketId || m.name === marketId);
+
     const status = botManager.startBot(req.user.uid, {
       marketId: matched ? matched.id : marketId,
       marketName: marketName || (matched ? matched.name : marketId),
       amount: tradeAmount,
       durationMinutes: Number(durationMinutes) || 1,
-      payoutRate: matched ? matched.payout : 85
+      payoutRate: matched ? matched.payout : 85,
+      accountType: mode,
+      mtgSteps,
+      mtgMultiplier
     });
 
     res.json({ ok: true, bot: status });
@@ -165,19 +197,26 @@ app.post('/api/bot/stop', rateLimit(30), checkAppHeader, requireAuth, (req, res)
   res.json({ ok: true, bot: result || { status: 'stopped', active: false } });
 });
 
-// 5. Get current bot status & user balance
+// 5. Reset Demo Balance ($10,000)
+app.post('/api/bot/demo-reset', rateLimit(20), checkAppHeader, requireAuth, (req, res) => {
+  const demoBalance = botManager.resetDemoBalance(req.user.uid);
+  res.json({ ok: true, demoBalance });
+});
+
+// 6. Get current bot status & balances
 app.get('/api/bot/status', rateLimit(60), checkAppHeader, requireAuth, async (req, res) => {
   try {
-    let balance = null;
+    let liveBalance = null;
     try {
       const idToken = await botManager.ensureValidIdToken(req.user.uid);
       const profile = await broker.getUserProfile(req.user.uid, idToken);
-      balance = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+      liveBalance = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
     } catch (_) {}
 
     res.json({
       ok: true,
-      balance,
+      liveBalance,
+      demoBalance: botManager.getDemoBalance(req.user.uid),
       bot: botManager.getBotStatus(req.user.uid)
     });
   } catch (err) {
@@ -201,6 +240,6 @@ wss.on('connection', (ws, req) => {
 });
 
 server.listen(config.PORT, () => {
-  console.log(`[AutoTarde] Server running on port ${config.PORT}`);
+  console.log(`[LOSS TARDE] Engine running on port ${config.PORT}`);
   botManager.startMarketFeed();
 });

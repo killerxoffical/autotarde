@@ -1,12 +1,17 @@
 const WebSocket = require('ws');
+const crypto = require('crypto');
 const config = require('./config');
 const broker = require('./brokerClient');
 const { generateSignal } = require('./signalEngine');
 
+const MIN_TRADE_AMOUNT = 1;
+const DEFAULT_DEMO_BALANCE = 10000;
+
 class BotManager {
   constructor() {
     this.userSessions = new Map(); // uid -> { uid, email, encryptedRefreshToken, idToken, expiresAt, deviceId }
-    this.activeBots = new Map();   // uid -> { uid, marketId, marketName, amount, durationMinutes, status, lastSignal, lastTrade, logs: [], timer, nextRunAt }
+    this.demoBalances = new Map(); // uid -> number
+    this.activeBots = new Map();   // uid -> bot state
     this.wsClients = new Map();    // uid -> Set<WebSocket>
     this.latestPrices = new Map(); // marketId -> price
     this.brokerWs = null;
@@ -40,9 +45,7 @@ class BotManager {
               if (Number.isFinite(Number(price))) this.latestPrices.set(mId, Number(price));
             }
           }
-        } catch (_) {
-          // Ignore non-JSON frames
-        }
+        } catch (_) {}
       });
 
       ws.on('close', () => {
@@ -51,13 +54,23 @@ class BotManager {
         this.reconnectDelay = Math.min(30000, this.reconnectDelay * 1.5);
       });
 
-      ws.on('error', () => {
-        // Error triggers close; reconnect handled there
-      });
+      ws.on('error', () => {});
     } catch (err) {
       console.error('[MarketFeed] Init error:', err.message);
       setTimeout(() => this.startMarketFeed(), this.reconnectDelay);
     }
+  }
+
+  getDemoBalance(uid) {
+    if (!this.demoBalances.has(uid)) {
+      this.demoBalances.set(uid, DEFAULT_DEMO_BALANCE);
+    }
+    return this.demoBalances.get(uid);
+  }
+
+  resetDemoBalance(uid) {
+    this.demoBalances.set(uid, DEFAULT_DEMO_BALANCE);
+    return DEFAULT_DEMO_BALANCE;
   }
 
   saveUserSession({ uid, email, idToken, refreshToken, expiresAt, deviceId }) {
@@ -69,6 +82,9 @@ class BotManager {
       expiresAt,
       deviceId: deviceId || ''
     });
+    if (!this.demoBalances.has(uid)) {
+      this.demoBalances.set(uid, DEFAULT_DEMO_BALANCE);
+    }
   }
 
   async ensureValidIdToken(uid) {
@@ -117,29 +133,42 @@ class BotManager {
     this.emitToUser(bot.uid, 'bot:log', entry);
   }
 
-  startBot(uid, { marketId, marketName, amount, durationMinutes = 1, payoutRate = 85 }) {
-    this.stopBot(uid, 'Restarted with new settings');
+  startBot(uid, { marketId, marketName, amount, durationMinutes = 1, payoutRate = 85, accountType = 'live', mtgSteps = 0, mtgMultiplier = 2.0 }) {
+    const baseAmount = Math.max(MIN_TRADE_AMOUNT, Number(amount) || MIN_TRADE_AMOUNT);
+    const clampedMtgSteps = Math.max(0, Math.min(5, parseInt(mtgSteps || 0, 10)));
+    const clampedMult = Math.max(1.1, Math.min(5.0, Number(mtgMultiplier) || 2.0));
+    const mode = accountType === 'demo' ? 'demo' : 'live';
+
+    this.stopBot(uid, 'Restarted with updated settings');
 
     const bot = {
       uid,
+      accountType: mode,
       marketId,
       marketName: marketName || marketId,
-      amount: Number(amount),
+      baseAmount,
+      currentAmount: baseAmount,
+      mtgSteps: clampedMtgSteps,
+      mtgMultiplier: clampedMult,
+      currentMtgStep: 0,
       durationMinutes: Number(durationMinutes) || 1,
       payoutRate: Number(payoutRate) || 85,
       status: 'running',
       lastSignal: null,
       lastTrade: null,
+      stats: { wins: 0, losses: 0, netProfit: 0 },
       logs: [],
       timer: null,
       nextRunAt: null
     };
 
     this.activeBots.set(uid, bot);
-    this.appendLog(bot, `Auto-Trade started on ${bot.marketName} ($${bot.amount}, ${bot.durationMinutes}m)`);
+    this.appendLog(
+      bot,
+      `Started [${mode.toUpperCase()}] on ${bot.marketName} | Base: $${bot.baseAmount} | MTG: ${bot.mtgSteps}x (${bot.mtgMultiplier}x)`
+    );
     this.emitToUser(uid, 'bot:status', this.getBotStatus(uid));
 
-    // Trigger first cycle immediately, then align to candle intervals
     this.scheduleNextCycle(bot, 1500);
     return this.getBotStatus(uid);
   }
@@ -167,10 +196,72 @@ class BotManager {
     bot.timer = setTimeout(() => this.runBotCycle(bot), delayMs);
   }
 
+  async resolvePreviousTradeIfNeeded(bot) {
+    const prev = bot.lastTrade;
+    if (!prev || prev.settled) return;
+
+    if (bot.accountType === 'demo') {
+      const exitPrice = this.latestPrices.get(bot.marketId) || prev.openPrice;
+      const won = prev.direction === 'UP' ? exitPrice > prev.openPrice : exitPrice < prev.openPrice;
+      prev.settled = true;
+      prev.result = won ? 'WIN' : 'LOSS';
+      if (won) {
+        const payout = Number((prev.amount + prev.amount * (bot.payoutRate / 100)).toFixed(2));
+        const nextDemo = Number((this.getDemoBalance(bot.uid) + payout).toFixed(2));
+        this.demoBalances.set(bot.uid, nextDemo);
+        bot.stats.wins += 1;
+        bot.stats.netProfit = Number((bot.stats.netProfit + (payout - prev.amount)).toFixed(2));
+        bot.currentMtgStep = 0;
+        bot.currentAmount = bot.baseAmount;
+        this.appendLog(bot, `DEMO WIN +$${(payout - prev.amount).toFixed(2)} | Reset to $${bot.baseAmount}`);
+      } else {
+        bot.stats.losses += 1;
+        bot.stats.netProfit = Number((bot.stats.netProfit - prev.amount).toFixed(2));
+        this.applyMtgOnLoss(bot);
+      }
+      return;
+    }
+
+    // Real account: check broker settlement
+    try {
+      const idToken = await this.ensureValidIdToken(bot.uid);
+      const res = await broker.getTradeResult(bot.uid, idToken, prev.betId);
+      if (res.settled) {
+        prev.settled = true;
+        prev.result = res.result;
+        if (res.result === 'WIN') {
+          bot.stats.wins += 1;
+          bot.stats.netProfit = Number((bot.stats.netProfit + res.profit).toFixed(2));
+          bot.currentMtgStep = 0;
+          bot.currentAmount = bot.baseAmount;
+          this.appendLog(bot, `REAL WIN +$${res.profit.toFixed(2)} | Reset to $${bot.baseAmount}`);
+        } else {
+          bot.stats.losses += 1;
+          bot.stats.netProfit = Number((bot.stats.netProfit - prev.amount).toFixed(2));
+          this.applyMtgOnLoss(bot);
+        }
+      }
+    } catch (_) {}
+  }
+
+  applyMtgOnLoss(bot) {
+    if (bot.mtgSteps > 0 && bot.currentMtgStep < bot.mtgSteps) {
+      bot.currentMtgStep += 1;
+      bot.currentAmount = Number((bot.currentAmount * bot.mtgMultiplier).toFixed(2));
+      this.appendLog(bot, `LOSS -> MTG Step ${bot.currentMtgStep}/${bot.mtgSteps}: Next $${bot.currentAmount}`);
+    } else {
+      bot.currentMtgStep = 0;
+      bot.currentAmount = bot.baseAmount;
+      this.appendLog(bot, `LOSS -> MTG Max Reached, Reset to $${bot.baseAmount}`);
+    }
+  }
+
   async runBotCycle(bot) {
     if (bot.status !== 'running') return;
 
     try {
+      await this.resolvePreviousTradeIfNeeded(bot);
+
       const candles = await broker.getMarketHistory(bot.marketId);
       const livePrice = this.latestPrices.get(bot.marketId)
         || (candles.length ? Number(candles[candles.length - 1].close ?? candles[candles.length - 1].c) : 1);
@@ -181,7 +272,6 @@ class BotManager {
       this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
       this.emitToUser(bot.uid, 'bot:signal', signal);
 
-      // Enqueue staggered execution so we never overload the main broker
       this.enqueueTrade(bot, signal);
       this.scheduleNextCycle(bot);
     } catch (err) {
@@ -203,44 +293,75 @@ class BotManager {
       const { bot, signal } = this.tradeQueue.shift();
       if (bot.status !== 'running') continue;
 
+      const tradeAmount = bot.currentAmount;
+
       try {
-        const idToken = await this.ensureValidIdToken(bot.uid);
-        const result = await broker.placeUserTrade({
-          uid: bot.uid,
-          idToken,
-          marketId: bot.marketId,
-          marketName: bot.marketName,
-          direction: signal.direction,
-          amount: bot.amount,
-          durationMinutes: bot.durationMinutes,
-          openPrice: signal.entryPrice,
-          payoutRate: bot.payoutRate
-        });
+        if (bot.accountType === 'demo') {
+          const bal = this.getDemoBalance(bot.uid);
+          if (bal < tradeAmount) {
+            throw new Error('INSUFFICIENT_DEMO_BALANCE');
+          }
+          const nextBal = Number((bal - tradeAmount).toFixed(2));
+          this.demoBalances.set(bot.uid, nextBal);
 
-        bot.lastTrade = {
-          betId: result.betId,
-          direction: signal.direction,
-          amount: bot.amount,
-          marketName: bot.marketName,
-          openPrice: signal.entryPrice,
-          remainingBalance: result.remainingBalance,
-          placedAt: Date.now()
-        };
+          bot.lastTrade = {
+            betId: `demo_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+            accountType: 'demo',
+            direction: signal.direction,
+            amount: tradeAmount,
+            mtgStep: bot.currentMtgStep,
+            marketName: bot.marketName,
+            openPrice: signal.entryPrice,
+            remainingBalance: nextBal,
+            settled: false,
+            placedAt: Date.now()
+          };
+        } else {
+          const idToken = await this.ensureValidIdToken(bot.uid);
+          const result = await broker.placeUserTrade({
+            uid: bot.uid,
+            idToken,
+            marketId: bot.marketId,
+            marketName: bot.marketName,
+            direction: signal.direction,
+            amount: tradeAmount,
+            durationMinutes: bot.durationMinutes,
+            openPrice: signal.entryPrice,
+            payoutRate: bot.payoutRate
+          });
 
-        this.appendLog(bot, `Trade Placed: ${signal.direction} $${bot.amount} (Bal: $${result.remainingBalance})`);
+          bot.lastTrade = {
+            betId: result.betId,
+            accountType: 'live',
+            direction: signal.direction,
+            amount: tradeAmount,
+            mtgStep: bot.currentMtgStep,
+            marketName: bot.marketName,
+            openPrice: signal.entryPrice,
+            remainingBalance: result.remainingBalance,
+            settled: false,
+            placedAt: Date.now()
+          };
+        }
+
+        this.appendLog(
+          bot,
+          `[${bot.accountType.toUpperCase()}] ${signal.direction} $${tradeAmount} (MTG ${bot.currentMtgStep}) | Bal: $${bot.lastTrade.remainingBalance}`
+        );
         this.emitToUser(bot.uid, 'bot:trade', bot.lastTrade);
       } catch (err) {
         const code = err.message || 'TRADE_ERROR';
         this.appendLog(bot, `Auto-Trade Paused: ${code}`);
         this.emitToUser(bot.uid, 'bot:error', { code });
 
-        // Stop immediately on fatal/balance errors to avoid blind retry spam
-        if (['INSUFFICIENT_BALANCE', 'USER_ACCOUNT_BLOCKED', 'SESSION_NOT_FOUND'].includes(code) || err.response?.status === 401) {
+        if (
+          ['INSUFFICIENT_BALANCE', 'INSUFFICIENT_DEMO_BALANCE', 'USER_ACCOUNT_BLOCKED', 'SESSION_NOT_FOUND'].includes(code)
+          || err.response?.status === 401
+        ) {
           this.stopBot(bot.uid, `Paused due to ${code}`);
         }
       }
 
-      // 150ms stagger between queued trades
       if (this.tradeQueue.length > 0) {
         await new Promise((r) => setTimeout(r, 150));
       }
@@ -251,16 +372,23 @@ class BotManager {
   getBotStatus(uid) {
     const bot = this.activeBots.get(uid);
     if (!bot) {
-      return { status: 'stopped', active: false };
+      return { status: 'stopped', active: false, demoBalance: this.getDemoBalance(uid) };
     }
     return {
       active: bot.status === 'running',
       status: bot.status,
+      accountType: bot.accountType,
       marketId: bot.marketId,
       marketName: bot.marketName,
-      amount: bot.amount,
+      baseAmount: bot.baseAmount,
+      currentAmount: bot.currentAmount,
+      mtgSteps: bot.mtgSteps,
+      mtgMultiplier: bot.mtgMultiplier,
+      currentMtgStep: bot.currentMtgStep,
       durationMinutes: bot.durationMinutes,
       nextRunAt: bot.nextRunAt,
+      stats: bot.stats,
+      demoBalance: this.getDemoBalance(uid),
       lastSignal: bot.lastSignal,
       lastTrade: bot.lastTrade,
       logs: bot.logs.slice(0, 15)
