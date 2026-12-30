@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken');
 const config = require('./config');
 const broker = require('./brokerClient');
 const botManager = require('./botManager');
+const dbClient = require('./dbClient');
 
 process.on('uncaughtException', (err) => console.error('[UncaughtException]', err));
 process.on('unhandledRejection', (err) => console.error('[UnhandledRejection]', err));
@@ -93,6 +94,8 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
       expiresAt: authData.expiresAt,
       deviceId
     });
+
+    await botManager.syncUserFromD1(authData.uid);
 
     const appToken = jwt.sign(
       { uid: authData.uid, email: authData.email, deviceId: deviceId || '' },
@@ -201,6 +204,26 @@ app.post('/api/bot/stop', rateLimit(30), checkAppHeader, requireAuth, (req, res)
 app.post('/api/bot/demo-reset', rateLimit(20), checkAppHeader, requireAuth, (req, res) => {
   const demoBalance = botManager.resetDemoBalance(req.user.uid);
   res.json({ ok: true, demoBalance });
+});
+
+// 5b. Get Last 100 Trade History & Total Bot Stats from Cloudflare D1
+app.get('/api/bot/history', rateLimit(60), checkAppHeader, requireAuth, async (req, res) => {
+  const data = await dbClient.getUserHistoryAndStats(req.user.uid);
+  if (!data) {
+    return res.json({
+      ok: true,
+      stats: {
+        uid: req.user.uid,
+        demo_balance: botManager.getDemoBalance(req.user.uid),
+        total_trades: 0,
+        wins: 0,
+        losses: 0,
+        net_profit: 0
+      },
+      trades: []
+    });
+  }
+  return res.json(data);
 });
 
 // 6. Get current bot status & balances

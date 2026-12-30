@@ -21,3 +21,5 @@ services:
         value: https://ic-backend-l5sm.onrender.com
       - key: BROKER_WS_URL
         value: wss://ic-backend-l5sm.onrender.com
+      - key: D1_WORKER_URL
+        value: https://losstarde.ngmods503.workers.dev

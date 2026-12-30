@@ -2,6 +2,7 @@ const WebSocket = require('ws');
 const crypto = require('crypto');
 const config = require('./config');
 const broker = require('./brokerClient');
+const dbClient = require('./dbClient');
 const { generateSignal } = require('./signalEngine');
 
 const MIN_TRADE_AMOUNT = 1;
@@ -70,7 +71,16 @@ class BotManager {
 
   resetDemoBalance(uid) {
     this.demoBalances.set(uid, DEFAULT_DEMO_BALANCE);
+    dbClient.saveDemoBalance(uid, DEFAULT_DEMO_BALANCE);
     return DEFAULT_DEMO_BALANCE;
+  }
+
+  async syncUserFromD1(uid) {
+    const data = await dbClient.getUserHistoryAndStats(uid);
+    if (data && data.stats && Number.isFinite(Number(data.stats.demo_balance))) {
+      this.demoBalances.set(uid, Number(data.stats.demo_balance));
+    }
+    return data;
   }
 
   saveUserSession({ uid, email, idToken, refreshToken, expiresAt, deviceId }) {
@@ -207,17 +217,48 @@ class BotManager {
       prev.result = won ? 'WIN' : 'LOSS';
       if (won) {
         const payout = Number((prev.amount + prev.amount * (bot.payoutRate / 100)).toFixed(2));
+        const profit = Number((payout - prev.amount).toFixed(2));
         const nextDemo = Number((this.getDemoBalance(bot.uid) + payout).toFixed(2));
         this.demoBalances.set(bot.uid, nextDemo);
         bot.stats.wins += 1;
-        bot.stats.netProfit = Number((bot.stats.netProfit + (payout - prev.amount)).toFixed(2));
+        bot.stats.netProfit = Number((bot.stats.netProfit + profit).toFixed(2));
         bot.currentMtgStep = 0;
         bot.currentAmount = bot.baseAmount;
-        this.appendLog(bot, `DEMO WIN +$${(payout - prev.amount).toFixed(2)} | Reset to $${bot.baseAmount}`);
+        this.appendLog(bot, `DEMO WIN +$${profit.toFixed(2)} | Reset to $${bot.baseAmount}`);
+        dbClient.recordSettledTrade({
+          id: prev.betId,
+          uid: bot.uid,
+          accountType: 'demo',
+          marketId: bot.marketId,
+          marketName: bot.marketName,
+          direction: prev.direction,
+          amount: prev.amount,
+          mtgStep: prev.mtgStep,
+          result: 'WIN',
+          profit,
+          openPrice: prev.openPrice,
+          exitPrice,
+          demoBalance: nextDemo
+        });
       } else {
         bot.stats.losses += 1;
         bot.stats.netProfit = Number((bot.stats.netProfit - prev.amount).toFixed(2));
         this.applyMtgOnLoss(bot);
+        dbClient.recordSettledTrade({
+          id: prev.betId,
+          uid: bot.uid,
+          accountType: 'demo',
+          marketId: bot.marketId,
+          marketName: bot.marketName,
+          direction: prev.direction,
+          amount: prev.amount,
+          mtgStep: prev.mtgStep,
+          result: 'LOSS',
+          profit: -prev.amount,
+          openPrice: prev.openPrice,
+          exitPrice,
+          demoBalance: this.getDemoBalance(bot.uid)
+        });
       }
       return;
     }
@@ -235,10 +276,36 @@ class BotManager {
           bot.currentMtgStep = 0;
           bot.currentAmount = bot.baseAmount;
           this.appendLog(bot, `REAL WIN +$${res.profit.toFixed(2)} | Reset to $${bot.baseAmount}`);
+          dbClient.recordSettledTrade({
+            id: prev.betId,
+            uid: bot.uid,
+            accountType: 'live',
+            marketId: bot.marketId,
+            marketName: bot.marketName,
+            direction: prev.direction,
+            amount: prev.amount,
+            mtgStep: prev.mtgStep,
+            result: 'WIN',
+            profit: res.profit,
+            openPrice: prev.openPrice
+          });
         } else {
           bot.stats.losses += 1;
           bot.stats.netProfit = Number((bot.stats.netProfit - prev.amount).toFixed(2));
           this.applyMtgOnLoss(bot);
+          dbClient.recordSettledTrade({
+            id: prev.betId,
+            uid: bot.uid,
+            accountType: 'live',
+            marketId: bot.marketId,
+            marketName: bot.marketName,
+            direction: prev.direction,
+            amount: prev.amount,
+            mtgStep: prev.mtgStep,
+            result: 'LOSS',
+            profit: -prev.amount,
+            openPrice: prev.openPrice
+          });
         }
       }
     } catch (_) {}
