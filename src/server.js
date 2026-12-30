@@ -1,5 +1,7 @@
 const express = require('express');
 const http = require('http');
+const path = require('path');
+const fs = require('fs');
 const WebSocket = require('ws');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -71,6 +73,17 @@ app.get('/health', (_req, res) => {
 
 app.get('/ping', (_req, res) => res.send('pong'));
 
+// Serve latest APK directly from Render for In-App Updates
+app.get('/download/app-release.apk', (_req, res) => {
+  const apkPath = path.join(__dirname, '..', 'public', 'app-release.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({ ok: false, error: 'APK_NOT_FOUND' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="loss-trade.apk"');
+  return res.sendFile(apkPath);
+});
+
 // App-level config: Maintenance, In-App Update, and Future App-Ban check
 app.get('/api/app/config', rateLimit(60), checkAppHeader, (req, res) => {
   const deviceId = String(req.query.deviceId || '').trim();
@@ -88,7 +101,7 @@ app.get('/api/app/config', rateLimit(60), checkAppHeader, (req, res) => {
     maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
     latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '2', 10),
     latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.1.0',
-    apkUrl: process.env.APP_APK_URL || '',
+    apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
     forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
     changelog: [
       '3D Obsidian UI with crystal depth & animations',
