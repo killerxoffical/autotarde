@@ -79,9 +79,32 @@
     input:focus, select:focus { border-color: var(--primary); background: #fff; }
     .btn {
       border: none; border-radius: 12px; padding: 10px 16px; font-weight: 700;
-      font-size: 13px; cursor: pointer; font-family: inherit; transition: opacity .15s;
+      font-size: 13px; cursor: pointer; font-family: inherit;
+      transition: transform .12s ease, opacity .15s ease, box-shadow .15s ease;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     }
     .btn:hover { opacity: .92; }
+    .btn:active { transform: scale(0.95); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .spinner {
+      width: 14px; height: 14px; border: 2px solid rgba(255,255,255,0.4);
+      border-top-color: currentColor; border-radius: 50%;
+      animation: spin .65s linear infinite; display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(11,18,36,0.45); backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; z-index: 9000; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      background: #fff; border: 1px solid var(--border); border-radius: 22px;
+      width: 100%; max-width: 440px; padding: 22px;
+      box-shadow: 0 24px 48px -12px rgba(11,18,36,0.22);
+      animation: toastIn .2s ease;
+    }
+    .modal-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .modal-field label { font-size: 12px; font-weight: 800; color: var(--muted); }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-emerald { background: var(--emerald); color: #fff; }
     .btn-danger { background: var(--danger-bg); color: var(--danger); }
@@ -146,6 +169,18 @@
 </head>
 <body>
   <div id="toastWrap" class="toast-wrap"></div>
+  <div id="userModal" class="modal-backdrop" onclick="if(event.target===this)closeUserModal()">
+    <div class="modal-card">
+      <div class="row" style="justify-content:space-between;margin-bottom:14px;">
+        <div>
+          <h2 id="umTitle" style="margin:0;">Manage User</h2>
+          <small id="umEmail" style="color:var(--muted);font-weight:700;"></small>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="closeUserModal()">✕</button>
+      </div>
+      <div id="umBody"></div>
+    </div>
+  </div>
   <div class="topbar">
     <div class="brand">
       <div class="brand-dot">Z</div>
@@ -487,107 +522,163 @@
           <td>${u.licenseActive ? '<span class="badge badge-green">ACTIVE</span>' : '<span class="badge badge-amber">LOCKED</span>'}</td>
           <td>${u.licenseActive ? fmtExpiry(u.licenseExpiresAt) : '—'}</td>
           <td class="row">
-            <button class="btn btn-emerald btn-sm" onclick="grantUser('${u.email}')">Unlock</button>
-            ${u.licenseActive ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}')">Turn Off</button>` : ''}
-            <button class="btn btn-ghost btn-sm" onclick="setUserMinBal('${u.email}', ${u.minBalance ?? 50})">Min $</button>
-            <button class="btn btn-ghost btn-sm" onclick="setUserBotRule('${u.email}')">Win/Loss</button>
-            <button class="btn btn-ghost btn-sm" onclick="setUserTiming('${u.email}')">Timing</button>
-            <button class="btn btn-ghost btn-sm" onclick="setUserSignal('${u.email}')">Signal</button>
-            <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned})">${u.banned ? 'Unban' : 'Ban'}</button>
+            <button class="btn btn-emerald btn-sm" onclick="openUnlockModal('${u.email}')">Unlock</button>
+            ${u.licenseActive ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}', this)">Turn Off</button>` : ''}
+            <button class="btn btn-ghost btn-sm" onclick="openSettingsModal('${u.email}')">Manage</button>
+            <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned}, this)">${u.banned ? 'Unban' : 'Ban'}</button>
           </td>
         </tr>
       `;
       }).join('') || '<tr><td colspan="7" style="color:var(--muted);">No users yet</td></tr>';
     }
 
-    async function setUserMinBal(email, cur) {
-      const val = prompt(`Minimum balance ($) required for ${email} to start bot:`, String(cur || 50));
-      if (val === null) return;
-      const res = await api('/api/admin/users/settings', 'POST', { email, minBalance: Number(val) });
-      if (res.ok) showToast(`Min balance $${val} saved for ${email}`);
-      loadAll();
+    async function withBtnLoading(btn, fn) {
+      if (!btn) return fn();
+      const orig = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>';
+      try { await fn(); } finally { btn.disabled = false; btn.innerHTML = orig; }
     }
 
-    async function setUserTiming(email) {
-      const val = prompt(`Trade timing for ${email}:\nType: inherit / random / every_candle`, 'random');
-      if (!val) return;
-      const res = await api('/api/admin/users/settings', 'POST', { email, tradeFrequency: val.trim() });
-      if (res.ok) showToast(`Timing (${val.trim()}) saved for ${email}`);
-      loadAll();
+    function closeUserModal() {
+      document.getElementById('userModal').classList.remove('open');
     }
 
-    async function setUserSignal(email) {
-      const val = prompt(`Signal override for ${email}:\nType: auto / UP / DOWN`, 'auto');
-      if (!val) return;
-      const res = await api('/api/admin/users/settings', 'POST', { email, forcedSignal: val.trim() });
-      if (res.ok) showToast(`Signal (${val.trim()}) saved for ${email}`);
-      loadAll();
+    function openUnlockModal(email) {
+      document.getElementById('umTitle').textContent = 'Unlock Real Trading';
+      document.getElementById('umEmail').textContent = email;
+      document.getElementById('umBody').innerHTML = `
+        <div class="modal-field"><label>Duration Value (0 = Lifetime)</label><input id="umDurVal" type="number" value="30" min="0" /></div>
+        <div class="modal-field"><label>Duration Unit</label>
+          <select id="umDurUnit"><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days" selected>Days</option><option value="lifetime">Lifetime</option></select>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:14px;">
+          <button class="btn btn-ghost" onclick="closeUserModal()">Cancel</button>
+          <button class="btn btn-emerald" onclick="submitUnlockModal('${email}', this)">Unlock Now</button>
+        </div>`;
+      document.getElementById('userModal').classList.add('open');
     }
 
-    async function setUserBotRule(email) {
-      const mode = prompt(`Win/Loss rule for ${email}:\nType: inherit / all_win / cycle_10 / loss_pct / max_win_pct`, 'loss_pct');
-      if (!mode) return;
-      const botControl = { mode: mode.trim() };
-      if (botControl.mode === 'cycle_10') {
-        botControl.winsIn10 = Number(prompt('How many WINS per 10 trades (1-9)?', '7') || 7);
-      } else if (botControl.mode === 'loss_pct') {
-        botControl.lossPercent = Number(prompt('Target LOSS % (e.g. 70 for 70% loss)?', '70') || 70);
-      } else if (botControl.mode === 'max_win_pct') {
-        botControl.maxWinPercent = Number(prompt('Max Win % cap (10-95)?', '60') || 60);
-      }
-      const res = await api('/api/admin/users/settings', 'POST', { email, botControl });
-      if (res.ok) showToast(`Win/Loss rule saved for ${email}`);
-      loadAll();
+    async function submitUnlockModal(email, btn) {
+      const val = Number(document.getElementById('umDurVal').value || 0);
+      const unit = val === 0 ? 'lifetime' : document.getElementById('umDurUnit').value;
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/users/license', 'POST', { email, action: 'grant', durationValue: val, durationUnit: unit });
+        if (res.ok) { showToast(`Unlocked ${email}`); closeUserModal(); loadAll(); }
+      });
+    }
+
+    function openSettingsModal(email) {
+      const u = allUsers.find(x => x.email === email) || {};
+      const bc = u.botControl || { mode: 'inherit' };
+      document.getElementById('umTitle').textContent = 'User Controls';
+      document.getElementById('umEmail').textContent = email;
+      document.getElementById('umBody').innerHTML = `
+        <div class="modal-field"><label>Minimum Start Balance ($)</label><input id="umMinBal" type="number" min="1" value="${u.minBalance ?? 50}" /></div>
+        <div class="modal-field"><label>Trade Timing</label>
+          <select id="umFreq">
+            <option value="inherit" ${(u.tradeFrequency||'inherit')==='inherit'?'selected':''}>Global Default</option>
+            <option value="random" ${u.tradeFrequency==='random'?'selected':''}>Random Gaps</option>
+            <option value="every_candle" ${u.tradeFrequency==='every_candle'?'selected':''}>Every Candle</option>
+          </select>
+        </div>
+        <div class="modal-field"><label>Signal Override</label>
+          <select id="umSignal">
+            <option value="auto" ${(u.forcedSignal||'auto')==='auto'?'selected':''}>Auto (Engine Signal)</option>
+            <option value="UP" ${u.forcedSignal==='UP'?'selected':''}>Force UP</option>
+            <option value="DOWN" ${u.forcedSignal==='DOWN'?'selected':''}>Force DOWN</option>
+          </select>
+        </div>
+        <div class="modal-field"><label>Win / Loss Mode</label>
+          <select id="umWinMode">
+            <option value="inherit" ${(bc.mode||'inherit')==='inherit'?'selected':''}>Inherit Global</option>
+            <option value="all_win" ${bc.mode==='all_win'?'selected':''}>All Win</option>
+            <option value="loss_pct" ${bc.mode==='loss_pct'?'selected':''}>Target Loss % (e.g. 70%)</option>
+            <option value="cycle_10" ${bc.mode==='cycle_10'?'selected':''}>10-Trade Circle</option>
+            <option value="max_win_pct" ${bc.mode==='max_win_pct'?'selected':''}>Max Win % Cap</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="modal-field" style="flex:1;"><label>Loss %</label><input id="umLossPct" type="number" min="5" max="95" value="${bc.lossPercent ?? 70}" /></div>
+          <div class="modal-field" style="flex:1;"><label>Wins / 10</label><input id="umWins10" type="number" min="1" max="9" value="${bc.winsIn10 ?? 7}" /></div>
+          <div class="modal-field" style="flex:1;"><label>Max Win %</label><input id="umMaxPct" type="number" min="10" max="95" value="${bc.maxWinPercent ?? 60}" /></div>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:10px;">
+          <button class="btn btn-ghost" onclick="closeUserModal()">Cancel</button>
+          <button class="btn btn-primary" onclick="submitSettingsModal('${email}', this)">Save Settings</button>
+        </div>`;
+      document.getElementById('userModal').classList.add('open');
+    }
+
+    async function submitSettingsModal(email, btn) {
+      const mode = document.getElementById('umWinMode').value;
+      const botControl = {
+        mode,
+        lossPercent: Number(document.getElementById('umLossPct').value || 70),
+        winsIn10: Number(document.getElementById('umWins10').value || 7),
+        maxWinPercent: Number(document.getElementById('umMaxPct').value || 60)
+      };
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/users/settings', 'POST', {
+          email,
+          minBalance: Number(document.getElementById('umMinBal').value || 50),
+          tradeFrequency: document.getElementById('umFreq').value,
+          forcedSignal: document.getElementById('umSignal').value,
+          botControl
+        });
+        if (res.ok) { showToast(`Saved settings for ${email}`); closeUserModal(); loadAll(); }
+      });
     }
 
     async function saveBotControl() {
-      const res = await api('/api/admin/bot-control', 'POST', {
-        enabled: document.getElementById('bcEnabled').value === 'true',
-        mode: document.getElementById('bcMode').value,
-        winsIn10: Number(document.getElementById('bcWins10').value || 7),
-        lossPercent: Number(document.getElementById('bcLossPct').value || 70),
-        maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
-        occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15),
-        defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50),
-        tradeFrequency: document.getElementById('bcFreq').value || 'random'
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/bot-control', 'POST', {
+          enabled: document.getElementById('bcEnabled').value === 'true',
+          mode: document.getElementById('bcMode').value,
+          winsIn10: Number(document.getElementById('bcWins10').value || 7),
+          lossPercent: Number(document.getElementById('bcLossPct').value || 70),
+          maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
+          occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15),
+          defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50),
+          tradeFrequency: document.getElementById('bcFreq').value || 'random'
+        });
+        if (res.ok) showToast('Global Bot Control saved!');
+        loadAll(true);
       });
-      if (res.ok) showToast('Global Bot Control saved!');
-      loadAll(true);
     }
 
     async function applyWinCircleAll() {
-      const mode = document.getElementById('bcMode').value;
-      const botControl = {
-        mode,
-        winsIn10: Number(document.getElementById('bcWins10').value || 7),
-        lossPercent: Number(document.getElementById('bcLossPct').value || 70),
-        maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
-        occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15)
-      };
-      const res = await api('/api/admin/users/bulk-bot-control', 'POST', { botControl });
-      if (res.ok) showToast(`Applied (${mode}) to ${res.updated || 0} users!`);
-      loadAll(true);
+      const btn = event?.currentTarget;
+      await withBtnLoading(btn, async () => {
+        const mode = document.getElementById('bcMode').value;
+        const botControl = {
+          mode,
+          winsIn10: Number(document.getElementById('bcWins10').value || 7),
+          lossPercent: Number(document.getElementById('bcLossPct').value || 70),
+          maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
+          occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15)
+        };
+        const res = await api('/api/admin/users/bulk-bot-control', 'POST', { botControl });
+        if (res.ok) showToast(`Applied (${mode}) to ${res.updated || 0} users!`);
+        loadAll(true);
+      });
     }
 
-    async function grantUser(email) {
-      const val = prompt(`Unlock Real Trading for ${email}\nEnter duration number (e.g. 30, or 0 for Lifetime):`, '30');
-      if (val === null) return;
-      const unit = Number(val) === 0 ? 'lifetime' : (prompt('Enter unit: minutes / hours / days', 'days') || 'days');
-      const res = await api('/api/admin/users/license', 'POST', { email, action: 'grant', durationValue: Number(val), durationUnit: unit });
-      if (res.ok) showToast(`Real Trading unlocked for ${email}`);
-      loadAll();
+    async function revokeUser(email, btn) {
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/users/license', 'POST', { email, action: 'revoke' });
+        if (res.ok) showToast(`License turned off for ${email}`);
+        loadAll();
+      });
     }
 
-    async function revokeUser(email) {
-      const res = await api('/api/admin/users/license', 'POST', { email, action: 'revoke' });
-      if (res.ok) showToast(`License turned off for ${email}`);
-      loadAll();
-    }
-
-    async function toggleBan(email, banned) {
-      const res = await api('/api/admin/users/ban', 'POST', { email, banned });
-      if (res.ok) showToast(`${banned ? 'Banned' : 'Unbanned'} ${email}`);
-      loadAll();
+    async function toggleBan(email, banned, btn) {
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/users/ban', 'POST', { email, banned });
+        if (res.ok) showToast(`${banned ? 'Banned' : 'Unbanned'} ${email}`);
+        loadAll();
+      });
     }
 
     async function createLicenseKey() {
