@@ -154,10 +154,10 @@ async function getActiveMarkets(forceRefresh = false) {
   return list;
 }
 
-async function getMarketHistory(marketId) {
+async function getMarketHistory(marketId, forceRefresh = false) {
   const now = Date.now();
   const cached = historyCache.get(marketId);
-  if (cached && now - cached.fetchedAt < 8000) {
+  if (!forceRefresh && cached && now - cached.fetchedAt < 2000) {
     return cached.candles;
   }
   const baseUrl = await getActiveServerUrl();

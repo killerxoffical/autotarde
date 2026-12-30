@@ -561,6 +561,19 @@ class BotManager {
             await new Promise((r) => setTimeout(r, (60000 - msIntoCandle) + 600));
           }
 
+          let freshPrice = this.latestPrices.get(bot.marketId) || 0;
+          try {
+            const freshCandles = await broker.getMarketHistory(bot.marketId, true);
+            if (freshCandles.length) {
+              const lc = freshCandles[freshCandles.length - 1];
+              const p = Number(lc.open ?? lc.close ?? lc.c ?? 0);
+              if (Number.isFinite(p) && p > 0) freshPrice = p;
+            }
+          } catch (_) {}
+          if (Number.isFinite(freshPrice) && freshPrice > 0) {
+            signal.entryPrice = freshPrice;
+          }
+
           this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
           this.emitToUser(bot.uid, 'bot:signal', signal);
 
