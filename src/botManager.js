@@ -210,6 +210,19 @@ class BotManager {
     return { status: 'stopped', reason };
   }
 
+  async clearUserAllData(uid) {
+    if (!uid) return;
+    this.stopBot(uid, 'Data cleared by admin');
+    this.emitToUser(uid, 'bot:status', {
+      active: false,
+      status: 'stopped',
+      stats: { wins: 0, losses: 0, netProfit: 0 },
+      logs: [],
+      lastTrade: null
+    });
+    await dbClient.clearUserData(uid);
+  }
+
   scheduleNextCycle(bot, customDelayMs = null) {
     if (bot.status !== 'running') return;
     const intervalMs = Math.max(60000, bot.durationMinutes * 60000);

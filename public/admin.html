@@ -527,6 +527,7 @@
               ? `<button class="btn btn-danger btn-sm" onclick="revokeUser('${u.email}', this)">Lock</button>`
               : `<button class="btn btn-emerald btn-sm" onclick="openUnlockModal('${u.email}')">Unlock</button>`}
             <button class="btn btn-ghost btn-sm" onclick="openSettingsModal('${u.email}')">Manage</button>
+            <button class="btn btn-warn btn-sm" onclick="clearUserData('${u.email}', this)">Clear Data</button>
             <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned}, this)">${u.banned ? 'Unban' : 'Ban'}</button>
           </td>
         </tr>
@@ -703,6 +704,14 @@
       await withBtnLoading(btn, async () => {
         const res = await api('/api/admin/users/ban', 'POST', { email, banned });
         if (res.ok) showToast(`${banned ? 'Banned' : 'Unbanned'} ${email}`);
+        loadAll();
+      });
+    }
+
+    async function clearUserData(email, btn) {
+      await withBtnLoading(btn, async () => {
+        const res = await api('/api/admin/users/clear-data', 'POST', { email });
+        if (res.ok) showToast(`Cleared all logs, trades, wins, losses & profit for ${email}`);
         loadAll();
       });
     }

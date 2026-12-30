@@ -41,8 +41,19 @@ async function saveDemoBalance(uid, demoBalance) {
   }
 }
 
+async function clearUserData(uid) {
+  if (!config.D1_WORKER_URL || !uid) return;
+  try {
+    const url = `${config.D1_WORKER_URL}/api/clear-user`;
+    await axios.post(url, { uid }, { headers: getHeaders(), timeout: 8000 });
+  } catch (err) {
+    console.warn('[D1] Clear user data failed:', err.message);
+  }
+}
+
 module.exports = {
   getUserHistoryAndStats,
   recordSettledTrade,
-  saveDemoBalance
+  saveDemoBalance,
+  clearUserData
 };

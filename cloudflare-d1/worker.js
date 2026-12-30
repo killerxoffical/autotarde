@@ -81,6 +81,18 @@ export default {
         return new Response(JSON.stringify({ ok: true }), { headers: cors });
       }
 
+      // 3b. Clear all trade history & reset stats for a user
+      if (request.method === 'POST' && url.pathname === '/api/clear-user') {
+        const b = await request.json();
+        const uid = String(b.uid || '').trim();
+        if (!uid) return new Response(JSON.stringify({ ok: false, error: 'UID_REQUIRED' }), { status: 400, headers: cors });
+        await env.DB.prepare('DELETE FROM trade_history WHERE uid = ?').bind(uid).run();
+        await env.DB.prepare(
+          'UPDATE user_stats SET total_trades = 0, wins = 0, losses = 0, net_profit = 0, updated_at = ? WHERE uid = ?'
+        ).bind(Date.now(), uid).run();
+        return new Response(JSON.stringify({ ok: true }), { headers: cors });
+      }
+
       // 4. Persistent App Store KV (Users, Licenses, UID Approvals, Support Threads)
       if (url.pathname.startsWith('/api/kv/')) {
         const key = decodeURIComponent(url.pathname.slice('/api/kv/'.length));
