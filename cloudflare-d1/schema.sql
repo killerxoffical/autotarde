@@ -29,3 +29,9 @@ CREATE TABLE IF NOT EXISTS trade_history (
 
 CREATE INDEX IF NOT EXISTS idx_trade_history_uid_created
   ON trade_history (uid, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_kv (
+  k TEXT PRIMARY KEY,
+  v TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

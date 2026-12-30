@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const axios = require('axios');
+const config = require('./config');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
@@ -13,31 +15,77 @@ class AppStore {
     this.licenseKeys = new Map();  // key -> key object
     this.supportThreads = new Map(); // email (lowercase) -> thread object
     this.uidRequests = [];         // { id, email, uid, submittedUid, status, createdAt, resolvedAt }
+    this.d1SaveTimer = null;
     this.load();
+    this.loadFromD1();
+  }
+
+  getD1Headers() {
+    const h = { 'Content-Type': 'application/json' };
+    if (config.D1_SECRET_KEY) h['x-db-key'] = config.D1_SECRET_KEY;
+    return h;
+  }
+
+  applyRawData(raw) {
+    if (!raw || typeof raw !== 'object') return;
+    if (Array.isArray(raw.users)) {
+      for (const u of raw.users) {
+        if (u && u.email && !this.users.has(u.email.toLowerCase())) {
+          this.users.set(u.email.toLowerCase(), u);
+        }
+      }
+    }
+    if (Array.isArray(raw.licenseKeys)) {
+      for (const k of raw.licenseKeys) {
+        if (k && k.key && !this.licenseKeys.has(k.key)) {
+          this.licenseKeys.set(k.key, k);
+        }
+      }
+    }
+    if (Array.isArray(raw.supportThreads)) {
+      for (const t of raw.supportThreads) {
+        if (t && t.email && !this.supportThreads.has(t.email.toLowerCase())) {
+          this.supportThreads.set(t.email.toLowerCase(), t);
+        }
+      }
+    }
+    if (Array.isArray(raw.uidRequests) && this.uidRequests.length === 0) {
+      this.uidRequests = raw.uidRequests;
+    }
+  }
+
+  async loadFromD1() {
+    if (!config.D1_WORKER_URL) return;
+    try {
+      const { data } = await axios.get(`${config.D1_WORKER_URL}/api/kv/app_store`, {
+        headers: this.getD1Headers(),
+        timeout: 8000
+      });
+      if (data && data.ok && data.value) {
+        this.applyRawData(data.value);
+        console.log('[Store] Synced persistent state from D1');
+      }
+    } catch (_) {}
+  }
+
+  scheduleD1Save(payload) {
+    if (!config.D1_WORKER_URL) return;
+    if (this.d1SaveTimer) clearTimeout(this.d1SaveTimer);
+    this.d1SaveTimer = setTimeout(async () => {
+      try {
+        await axios.put(`${config.D1_WORKER_URL}/api/kv/app_store`, { value: payload }, {
+          headers: this.getD1Headers(),
+          timeout: 8000
+        });
+      } catch (_) {}
+    }, 400);
   }
 
   load() {
     try {
       if (!fs.existsSync(STORE_PATH)) return;
       const raw = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
-      if (Array.isArray(raw.users)) {
-        for (const u of raw.users) {
-          if (u && u.email) this.users.set(u.email.toLowerCase(), u);
-        }
-      }
-      if (Array.isArray(raw.licenseKeys)) {
-        for (const k of raw.licenseKeys) {
-          if (k && k.key) this.licenseKeys.set(k.key, k);
-        }
-      }
-      if (Array.isArray(raw.supportThreads)) {
-        for (const t of raw.supportThreads) {
-          if (t && t.email) this.supportThreads.set(t.email.toLowerCase(), t);
-        }
-      }
-      if (Array.isArray(raw.uidRequests)) {
-        this.uidRequests = raw.uidRequests;
-      }
+      this.applyRawData(raw);
     } catch (err) {
       console.warn('[Store] Load warning:', err.message);
     }
@@ -53,6 +101,7 @@ class AppStore {
         uidRequests: this.uidRequests
       };
       fs.writeFileSync(STORE_PATH, JSON.stringify(payload, null, 2), 'utf8');
+      this.scheduleD1Save(payload);
     } catch (err) {
       console.warn('[Store] Save warning:', err.message);
     }

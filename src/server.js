@@ -66,6 +66,9 @@ function requireAuth(req, res, next) {
       });
     }
     botManager.restoreSessionFromToken(decoded);
+    if (decoded.email && !store.getUserByEmail(decoded.email)) {
+      store.upsertUser({ email: decoded.email, uid: decoded.uid, deviceId: decoded.deviceId });
+    }
     req.user = decoded;
     next();
   } catch (err) {
