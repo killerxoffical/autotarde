@@ -188,6 +188,8 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
     submittedUid: u.submittedUid,
     minBalance: store.getUserMinBalance(u.email),
     customMinBalance: u.minBalance,
+    liveBalance: Number(u.liveBalance || 0),
+    demoBalance: u.uid ? botManager.getDemoBalance(u.uid) : 10000,
     tradeFrequency: u.tradeFrequency || 'inherit',
     forcedSignal: u.forcedSignal || 'auto',
     mtgMode: u.mtgMode || 'auto',
@@ -487,6 +489,7 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
     const realBal = Number(profile.realBalance ?? profile.balance ?? 0);
     const bonusBal = Number(profile.bonusBalance ?? 0);
     const demoBal = botManager.getDemoBalance(authData.uid);
+    store.updateUserLiveBalance(authData.email, realBal + bonusBal);
 
     return res.json({
       ok: true,
@@ -630,6 +633,7 @@ app.get('/api/bot/status', rateLimit(60), checkAppHeader, requireAuth, async (re
       const idToken = await botManager.ensureValidIdToken(req.user.uid);
       const profile = await broker.getUserProfile(req.user.uid, idToken);
       liveBalance = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+      store.updateUserLiveBalance(req.user.email, liveBalance);
     } catch (_) {}
 
     res.json({

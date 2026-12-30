@@ -222,7 +222,7 @@
             <thead>
               <tr>
                 <th>Email</th>
-                <th>Broker UID</th>
+                <th>Real / Demo Bal</th>
                 <th>Min Bal</th>
                 <th>Win Rule</th>
                 <th>License Status</th>
@@ -276,7 +276,7 @@
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Trade Timing:
             <select id="bcFreq">
               <option value="random" selected>Random Gaps (Default)</option>
-              <option value="every_candle">Every Candle</option>
+              <option value="every_candle">Alternate Candle (1 ta por por)</option>
             </select>
           </label>
         </div>
@@ -512,12 +512,14 @@
         const ruleLabel = u.botControl && u.botControl.mode && u.botControl.mode !== 'inherit'
           ? (u.botControl.mode === 'cycle_10' ? `${u.botControl.winsIn10}/10` : (u.botControl.mode === 'loss_pct' ? `${u.botControl.lossPercent}% Loss` : (u.botControl.mode === 'max_win_pct' ? `Max ${u.botControl.maxWinPercent}%` : 'All Win')))
           : 'Global';
-        const freqLabel = u.tradeFrequency && u.tradeFrequency !== 'inherit' ? u.tradeFrequency : 'Default';
+        const freqLabel = u.tradeFrequency && u.tradeFrequency !== 'inherit'
+          ? (u.tradeFrequency === 'every_candle' ? '1-Candle Gap' : u.tradeFrequency)
+          : 'Default';
         const sigLabel = u.forcedSignal && u.forcedSignal !== 'auto' ? u.forcedSignal : 'Auto';
         return `
         <tr>
-          <td><strong>${u.email}</strong>${u.banned ? ' <span class="badge badge-red">BANNED</span>' : ''}</td>
-          <td><code>${u.uid || '—'}</code>${u.submittedUid ? ` <span class="badge badge-blue">UID:${u.submittedUid}</span>` : ''}</td>
+          <td><strong>${u.email}</strong>${u.banned ? ' <span class="badge badge-red">BANNED</span>' : ''}<br><small style="color:var(--muted);">${u.uid || '—'}${u.submittedUid ? ` • UID:${u.submittedUid}` : ''}</small></td>
+          <td><strong style="color:var(--primary);">$${Number(u.liveBalance || 0).toFixed(2)}</strong><br><small style="color:var(--muted);">Demo: $${Number(u.demoBalance ?? 10000).toFixed(2)}</small></td>
           <td><strong>$${u.minBalance ?? 50}</strong></td>
           <td><span class="badge badge-blue">${ruleLabel}</span> <span class="badge badge-amber">${freqLabel}</span> <span class="badge badge-green">Sig:${sigLabel}</span></td>
           <td>${u.licenseActive ? '<span class="badge badge-green">UNLOCKED</span>' : '<span class="badge badge-red">LOCKED</span>'}</td>
@@ -598,7 +600,7 @@
           <select id="umFreq">
             <option value="inherit" ${(u.tradeFrequency||'inherit')==='inherit'?'selected':''}>Global Default</option>
             <option value="random" ${u.tradeFrequency==='random'?'selected':''}>Random Gaps</option>
-            <option value="every_candle" ${u.tradeFrequency==='every_candle'?'selected':''}>Every Candle</option>
+            <option value="every_candle" ${u.tradeFrequency==='every_candle'?'selected':''}>Alternate Candle (1 ta por por)</option>
           </select>
         </div>
         <div class="modal-field"><label>Signal Override</label>

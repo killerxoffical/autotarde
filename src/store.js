@@ -142,6 +142,7 @@ class AppStore {
         licenseGrantedBy: null,
         submittedUid: null,
         minBalance: null,
+        liveBalance: 0,
         tradeFrequency: 'inherit',
         forcedSignal: 'auto',
         mtgMode: 'auto',
@@ -272,6 +273,13 @@ class AppStore {
   getUserMtgMode(email) {
     const u = this.getUserByEmail(email);
     return (u && u.mtgMode) ? u.mtgMode : 'auto';
+  }
+
+  updateUserLiveBalance(email, liveBalance) {
+    const u = this.getUserByEmail(email);
+    if (!u || !Number.isFinite(Number(liveBalance))) return;
+    u.liveBalance = Number(liveBalance);
+    this.save();
   }
 
   updateGlobalBotControl(patch) {
