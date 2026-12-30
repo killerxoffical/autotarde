@@ -259,6 +259,44 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
   };
 }
 
+async function placeDemoTrade({ uid, idToken, marketId, marketName, direction, amount, durationMinutes, openPrice, payoutRate, betId: customBetId }) {
+  const now = Date.now();
+  const period = Math.floor(now / 60000) * 60000;
+  const entryTimestamp = period;
+  const msIntoCandle = now - period;
+  const expiryTimestamp = msIntoCandle < 20000
+    ? (period + (durationMinutes * 60000))
+    : (period + 60000 + (durationMinutes * 60000));
+  const betId = customBetId || `demo_${now}_${crypto.randomBytes(4).toString('hex')}`;
+
+  const normalizedPayoutRate = Number(payoutRate) > 10
+    ? Number((1 + Number(payoutRate) / 100).toFixed(2))
+    : (Number(payoutRate) > 1 ? Number(payoutRate) : 1.85);
+
+  const betData = {
+    id: betId,
+    amount,
+    direction,
+    openPrice,
+    expiryTimestamp,
+    expiryType: 'time',
+    entryTimestamp,
+    timestamp: now,
+    durationMinutes,
+    durationSeconds: durationMinutes * 60,
+    payoutRate: normalizedPayoutRate,
+    market: marketName || marketId,
+    marketId,
+    isDemo: true,
+    resolveOnNextOpen: false,
+    source: 'loss-tarde'
+  };
+
+  const patchUrl = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}/activeTrades/${encodeURIComponent(betId)}.json?auth=${encodeURIComponent(idToken)}`;
+  await axios.put(patchUrl, betData, { timeout: 8000 });
+  return { betId, betData, expiryTimestamp };
+}
+
 async function sendGodModeCommand({ marketId, marketName, tradeId, uid, direction, targetOutcome, durationMinutes = 1 }) {
   try {
     const baseUrl = await getActiveServerUrl();
@@ -300,5 +338,6 @@ module.exports = {
   getActiveMarkets,
   getMarketHistory,
   placeUserTrade,
+  placeDemoTrade,
   sendGodModeCommand
 };

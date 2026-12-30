@@ -277,7 +277,8 @@ class BotManager {
       prev.settled = true;
       prev.result = won ? 'WIN' : 'LOSS';
       if (won) {
-        const payout = Number((prev.amount + prev.amount * (bot.payoutRate / 100)).toFixed(2));
+        const rateMult = bot.payoutRate > 10 ? (1 + bot.payoutRate / 100) : (bot.payoutRate > 1 ? bot.payoutRate : 1.85);
+        const payout = Number((prev.amount * rateMult).toFixed(2));
         const profit = Number((payout - prev.amount).toFixed(2));
         const nextDemo = Number((this.getDemoBalance(bot.uid) + payout).toFixed(2));
         this.demoBalances.set(bot.uid, nextDemo);
@@ -541,6 +542,22 @@ class BotManager {
 
           const nextBal = Number((bal - tradeAmount).toFixed(2));
           this.demoBalances.set(bot.uid, nextBal);
+
+          try {
+            const idToken = await this.ensureValidIdToken(bot.uid);
+            await broker.placeDemoTrade({
+              uid: bot.uid,
+              idToken,
+              marketId: bot.marketId,
+              marketName: bot.marketName,
+              direction: signal.direction,
+              amount: tradeAmount,
+              durationMinutes: bot.durationMinutes,
+              openPrice: signal.entryPrice,
+              payoutRate: bot.payoutRate,
+              betId: preBetId
+            });
+          } catch (_) {}
 
           bot.lastTrade = {
             betId: preBetId,
