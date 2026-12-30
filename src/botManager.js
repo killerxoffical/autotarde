@@ -214,6 +214,7 @@ class BotManager {
 
   async clearUserAllData(uid) {
     if (!uid) return;
+    store.markUserCleared(uid);
     this.stopBot(uid, 'Data cleared by admin');
     this.emitToUser(uid, 'bot:status', {
       active: false,

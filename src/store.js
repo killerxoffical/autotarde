@@ -143,6 +143,7 @@ class AppStore {
         submittedUid: null,
         minBalance: null,
         liveBalance: 0,
+        clearedAt: 0,
         tradeFrequency: 'inherit',
         forcedSignal: 'auto',
         mtgMode: 'auto',
@@ -279,6 +280,13 @@ class AppStore {
     const u = this.getUserByEmail(email);
     if (!u || !Number.isFinite(Number(liveBalance))) return;
     u.liveBalance = Number(liveBalance);
+    this.save();
+  }
+
+  markUserCleared(uid) {
+    const u = this.getUserByUid(uid);
+    if (!u) return;
+    u.clearedAt = Date.now();
     this.save();
   }
 

@@ -607,6 +607,9 @@ app.post('/api/bot/demo-reset', rateLimit(20), checkAppHeader, requireAuth, (req
 // 5b. Get Last 100 Trade History & Total Bot Stats from Cloudflare D1
 app.get('/api/bot/history', rateLimit(60), checkAppHeader, requireAuth, async (req, res) => {
   const data = await dbClient.getUserHistoryAndStats(req.user.uid);
+  const u = store.getUserByEmail(req.user.email) || store.getUserByUid(req.user.uid);
+  const clearedAt = Number(u?.clearedAt || 0);
+
   if (!data) {
     return res.json({
       ok: true,
@@ -621,6 +624,26 @@ app.get('/api/bot/history', rateLimit(60), checkAppHeader, requireAuth, async (r
       trades: []
     });
   }
+
+  if (clearedAt > 0 && Array.isArray(data.trades)) {
+    const filtered = data.trades.filter((t) => Number(t.created_at || 0) > clearedAt);
+    const wins = filtered.filter((t) => String(t.result || '').toUpperCase() === 'WIN').length;
+    const losses = filtered.filter((t) => String(t.result || '').toUpperCase() === 'LOSS').length;
+    const netProfit = Number(filtered.reduce((acc, t) => acc + Number(t.profit || 0), 0).toFixed(2));
+    return res.json({
+      ok: true,
+      stats: {
+        uid: req.user.uid,
+        demo_balance: data.stats?.demo_balance ?? botManager.getDemoBalance(req.user.uid),
+        total_trades: filtered.length,
+        wins,
+        losses,
+        net_profit: netProfit
+      },
+      trades: filtered
+    });
+  }
+
   return res.json(data);
 });
 
