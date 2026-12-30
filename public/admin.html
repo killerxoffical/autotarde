@@ -130,9 +130,22 @@
     .msg-meta { font-size: 10px; font-weight: 800; opacity: 0.8; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
     .chat-input { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; gap: 10px; background: #fff; align-items: center; }
     .chat-input input { flex: 1; border-radius: 999px; padding: 11px 16px; }
+    .toast-wrap {
+      position: fixed; top: 18px; right: 18px; z-index: 9999;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .toast {
+      background: #065F46; color: #fff; padding: 12px 18px; border-radius: 14px;
+      font-size: 13px; font-weight: 700; box-shadow: 0 12px 28px -6px rgba(0,0,0,0.28);
+      display: flex; align-items: center; gap: 8px;
+      animation: toastIn .22s ease;
+    }
+    .toast.err { background: #B91C1C; }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
   </style>
 </head>
 <body>
+  <div id="toastWrap" class="toast-wrap"></div>
   <div class="topbar">
     <div class="brand">
       <div class="brand-dot">Z</div>
@@ -388,14 +401,34 @@
       return Math.floor(hrs / 24) + 'd left';
     }
 
-    async function api(url, method = 'GET', body = null) {
-      const opts = { method, headers: { 'Content-Type': 'application/json' } };
-      if (body) opts.body = JSON.stringify(body);
-      const r = await fetch(url, opts);
-      return r.json();
+    let botControlLoaded = false;
+
+    function showToast(msg, isError = false) {
+      const wrap = document.getElementById('toastWrap');
+      const el = document.createElement('div');
+      el.className = 'toast' + (isError ? ' err' : '');
+      el.textContent = (isError ? '✕ ' : '✓ ') + msg;
+      wrap.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2800);
     }
 
-    async function loadAll() {
+    async function api(url, method = 'GET', body = null) {
+      try {
+        const opts = { method, headers: { 'Content-Type': 'application/json' } };
+        if (body) opts.body = JSON.stringify(body);
+        const r = await fetch(url, opts);
+        const data = await r.json();
+        if (!r.ok || data.ok === false) {
+          showToast(data.error || 'Request failed', true);
+        }
+        return data;
+      } catch (e) {
+        showToast('Network error: ' + e.message, true);
+        return { ok: false };
+      }
+    }
+
+    async function loadAll(forceControl = false) {
       const [uRes, kRes, rRes, tRes, bRes] = await Promise.all([
         api('/api/admin/users'),
         api('/api/admin/licenses'),
@@ -407,7 +440,8 @@
       allKeys = kRes.keys || [];
       allUids = rRes.requests || [];
       allThreads = tRes.threads || [];
-      if (bRes && bRes.control) {
+      if (bRes && bRes.control && (!botControlLoaded || forceControl)) {
+        botControlLoaded = true;
         const c = bRes.control;
         document.getElementById('bcEnabled').value = String(Boolean(c.enabled));
         document.getElementById('bcMode').value = c.mode || 'cycle_10';
@@ -469,21 +503,24 @@
     async function setUserMinBal(email, cur) {
       const val = prompt(`Minimum balance ($) required for ${email} to start bot:`, String(cur || 50));
       if (val === null) return;
-      await api('/api/admin/users/settings', 'POST', { email, minBalance: Number(val) });
+      const res = await api('/api/admin/users/settings', 'POST', { email, minBalance: Number(val) });
+      if (res.ok) showToast(`Min balance $${val} saved for ${email}`);
       loadAll();
     }
 
     async function setUserTiming(email) {
       const val = prompt(`Trade timing for ${email}:\nType: inherit / random / every_candle`, 'random');
       if (!val) return;
-      await api('/api/admin/users/settings', 'POST', { email, tradeFrequency: val.trim() });
+      const res = await api('/api/admin/users/settings', 'POST', { email, tradeFrequency: val.trim() });
+      if (res.ok) showToast(`Timing (${val.trim()}) saved for ${email}`);
       loadAll();
     }
 
     async function setUserSignal(email) {
       const val = prompt(`Signal override for ${email}:\nType: auto / UP / DOWN`, 'auto');
       if (!val) return;
-      await api('/api/admin/users/settings', 'POST', { email, forcedSignal: val.trim() });
+      const res = await api('/api/admin/users/settings', 'POST', { email, forcedSignal: val.trim() });
+      if (res.ok) showToast(`Signal (${val.trim()}) saved for ${email}`);
       loadAll();
     }
 
@@ -498,12 +535,13 @@
       } else if (botControl.mode === 'max_win_pct') {
         botControl.maxWinPercent = Number(prompt('Max Win % cap (10-95)?', '60') || 60);
       }
-      await api('/api/admin/users/settings', 'POST', { email, botControl });
+      const res = await api('/api/admin/users/settings', 'POST', { email, botControl });
+      if (res.ok) showToast(`Win/Loss rule saved for ${email}`);
       loadAll();
     }
 
     async function saveBotControl() {
-      await api('/api/admin/bot-control', 'POST', {
+      const res = await api('/api/admin/bot-control', 'POST', {
         enabled: document.getElementById('bcEnabled').value === 'true',
         mode: document.getElementById('bcMode').value,
         winsIn10: Number(document.getElementById('bcWins10').value || 7),
@@ -513,8 +551,8 @@
         defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50),
         tradeFrequency: document.getElementById('bcFreq').value || 'random'
       });
-      alert('Global Bot Control saved!');
-      loadAll();
+      if (res.ok) showToast('Global Bot Control saved!');
+      loadAll(true);
     }
 
     async function applyWinCircleAll() {
@@ -527,25 +565,28 @@
         occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15)
       };
       const res = await api('/api/admin/users/bulk-bot-control', 'POST', { botControl });
-      alert(`Applied (${mode}) to ${res.updated || 0} users!`);
-      loadAll();
+      if (res.ok) showToast(`Applied (${mode}) to ${res.updated || 0} users!`);
+      loadAll(true);
     }
 
     async function grantUser(email) {
       const val = prompt(`Unlock Real Trading for ${email}\nEnter duration number (e.g. 30, or 0 for Lifetime):`, '30');
       if (val === null) return;
       const unit = Number(val) === 0 ? 'lifetime' : (prompt('Enter unit: minutes / hours / days', 'days') || 'days');
-      await api('/api/admin/users/license', 'POST', { email, action: 'grant', durationValue: Number(val), durationUnit: unit });
+      const res = await api('/api/admin/users/license', 'POST', { email, action: 'grant', durationValue: Number(val), durationUnit: unit });
+      if (res.ok) showToast(`Real Trading unlocked for ${email}`);
       loadAll();
     }
 
     async function revokeUser(email) {
-      await api('/api/admin/users/license', 'POST', { email, action: 'revoke' });
+      const res = await api('/api/admin/users/license', 'POST', { email, action: 'revoke' });
+      if (res.ok) showToast(`License turned off for ${email}`);
       loadAll();
     }
 
     async function toggleBan(email, banned) {
-      await api('/api/admin/users/ban', 'POST', { email, banned });
+      const res = await api('/api/admin/users/ban', 'POST', { email, banned });
+      if (res.ok) showToast(`${banned ? 'Banned' : 'Unbanned'} ${email}`);
       loadAll();
     }
 
