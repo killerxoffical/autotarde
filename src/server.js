@@ -92,8 +92,8 @@ const supportThreads = new Map(); // uid -> { uid, email, messages: [...] }
 const dynamicConfig = {
   maintenance: process.env.APP_MAINTENANCE === 'true',
   maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
-  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '23', 10),
-  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.9.8',
+  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '24', 10),
+  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '2.0.0',
   apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
   forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
   bannedUids: new Set(String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
@@ -567,33 +567,26 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
       return res.status(400).json({ ok: false, error: 'MIN_TRADE_AMOUNT_IS_1' });
     }
 
-    const mode = accountType === 'demo' ? 'demo' : 'live';
+    if (accountType === 'demo') {
+      return res.status(403).json({ ok: false, error: 'DEMO_MODE_DISABLED' });
+    }
+    const mode = 'live';
 
-    if (mode === 'live' && !store.isLicenseValid(req.user.email)) {
+    if (!store.isLicenseValid(req.user.email)) {
       return res.status(403).json({ ok: false, error: 'LICENSE_REQUIRED' });
     }
 
     const minStartBalance = store.getUserMinBalance(req.user.email);
 
-    // Pre-check balance before starting bot
-    if (mode === 'demo') {
-      const demoBal = botManager.getDemoBalance(req.user.uid);
-      if (demoBal < minStartBalance) {
-        return res.status(400).json({ ok: false, error: `Minimum $${minStartBalance} balance required to start bot` });
-      }
-      if (demoBal < tradeAmount) {
-        return res.status(400).json({ ok: false, error: 'INSUFFICIENT_DEMO_BALANCE' });
-      }
-    } else {
-      const idToken = await botManager.ensureValidIdToken(req.user.uid);
-      const profile = await broker.getUserProfile(req.user.uid, idToken);
-      const liveBal = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
-      if (liveBal < minStartBalance) {
-        return res.status(400).json({ ok: false, error: `Minimum $${minStartBalance} balance required to start bot` });
-      }
-      if (liveBal < tradeAmount) {
-        return res.status(400).json({ ok: false, error: 'INSUFFICIENT_LIVE_BALANCE' });
-      }
+    // Pre-check Real balance before starting bot
+    const idToken = await botManager.ensureValidIdToken(req.user.uid);
+    const profile = await broker.getUserProfile(req.user.uid, idToken);
+    const liveBal = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+    if (liveBal < minStartBalance) {
+      return res.status(400).json({ ok: false, error: `Minimum $${minStartBalance} balance required to start bot` });
+    }
+    if (liveBal < tradeAmount) {
+      return res.status(400).json({ ok: false, error: 'INSUFFICIENT_LIVE_BALANCE' });
     }
 
     const markets = await broker.getActiveMarkets();

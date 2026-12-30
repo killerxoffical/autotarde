@@ -164,7 +164,7 @@ class BotManager {
     const baseAmount = Math.max(MIN_TRADE_AMOUNT, Number(amount) || MIN_TRADE_AMOUNT);
     const clampedMtgSteps = Math.max(0, Math.min(5, parseInt(mtgSteps || 0, 10)));
     const clampedMult = Math.max(1.1, Math.min(5.0, Number(mtgMultiplier) || 2.0));
-    const mode = accountType === 'demo' ? 'demo' : 'live';
+    const mode = 'live';
 
     this.stopBot(uid, 'Restarted with updated settings');
 
