@@ -99,8 +99,8 @@ app.get('/api/app/config', rateLimit(60), checkAppHeader, (req, res) => {
     banCaseId: isBanned ? `#LT-${(uid || deviceId).slice(0, 5).toUpperCase()}` : null,
     maintenance: process.env.APP_MAINTENANCE === 'true',
     maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
-    latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '4', 10),
-    latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.2.1',
+    latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '5', 10),
+    latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.3.0',
     apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
     forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
     changelog: [
