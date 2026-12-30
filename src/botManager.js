@@ -196,7 +196,7 @@ class BotManager {
     );
     this.emitToUser(uid, 'bot:status', this.getBotStatus(uid));
 
-    this.scheduleNextCycle(bot);
+    this.scheduleNextCycle(bot, null, true);
     return this.getBotStatus(uid);
   }
 
@@ -226,7 +226,7 @@ class BotManager {
     await dbClient.clearUserData(uid);
   }
 
-  scheduleNextCycle(bot, customDelayMs = null) {
+  scheduleNextCycle(bot, customDelayMs = null, isFirstTrade = false) {
     if (bot.status !== 'running') return;
     const intervalMs = Math.max(60000, bot.durationMinutes * 60000);
     const now = Date.now();
@@ -238,15 +238,16 @@ class BotManager {
     let delayMs;
     if (customDelayMs !== null) {
       delayMs = customDelayMs;
+    } else if (isFirstTrade) {
+      // First trade: always enter cleanly right at the next new candle open (:01.5s)
+      delayMs = Math.max(2000, msToNextCandle + 1500);
     } else if (isRandomFreq) {
-      const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
-      const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
-      const extraCandles = (1 + Math.floor(Math.random() * 2)) * intervalMs; // 1 ta por por (at least 1 candle gap)
-      delayMs = Math.max(5000, msToNextCandle + randSecMs + extraCandles);
+      // Random candle gaps (0, 1, or 2 candles), ALWAYS entering at the head (:01.5s) of a new candle
+      const extraCandles = Math.floor(Math.random() * 3) * intervalMs;
+      delayMs = Math.max(3000, msToNextCandle + extraCandles + 1500);
     } else {
-      // Alternate candle ("1 ta por por"): skip 1 candle after settlement
-      const smallOffset = (2 + Math.floor(Math.random() * 4)) * 1000;
-      delayMs = Math.max(5000, msToNextCandle + intervalMs + smallOffset);
+      // Alternate candle ("1 ta por por"): skip 1 candle, ALWAYS enter at :01.5s of new candle
+      delayMs = Math.max(3000, msToNextCandle + intervalMs + 1500);
     }
 
     bot.nextRunAt = now + delayMs;
