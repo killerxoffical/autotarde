@@ -123,13 +123,13 @@
       flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
       background: var(--bg);
     }
-    .msg { max-width: 78%; padding: 10px 14px; border-radius: 16px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; }
-    .msg.user { align-self: flex-start; background: #fff; border: 1px solid var(--border); }
-    .msg.bot { align-self: flex-end; background: #E0F2FE; border: 1px solid #BAE6FD; color: #0C4A6E; }
-    .msg.admin { align-self: flex-end; background: var(--primary); color: #fff; }
-    .msg-meta { font-size: 10px; font-weight: 800; opacity: 0.75; margin-bottom: 3px; }
-    .chat-input { padding: 12px; border-top: 1px solid var(--border); display: flex; gap: 10px; background: #fff; }
-    .chat-input input { flex: 1; }
+    .msg { max-width: 78%; padding: 11px 15px; border-radius: 18px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; box-shadow: 0 4px 12px -4px rgba(11,18,36,0.08); }
+    .msg.user { align-self: flex-start; background: #FFFFFF; border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .msg.bot { align-self: flex-end; background: linear-gradient(135deg, #EFF6FF, #DBEAFE); border: 1px solid #BFDBFE; color: #1E3A8A; border-bottom-right-radius: 4px; }
+    .msg.admin { align-self: flex-end; background: linear-gradient(135deg, #006B47, #059669); color: #fff; border-bottom-right-radius: 4px; }
+    .msg-meta { font-size: 10px; font-weight: 800; opacity: 0.8; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+    .chat-input { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; gap: 10px; background: #fff; align-items: center; }
+    .chat-input input { flex: 1; border-radius: 999px; padding: 11px 16px; }
   </style>
 </head>
 <body>
@@ -143,6 +143,7 @@
     </div>
     <div class="tabs">
       <button class="tab-btn active" onclick="switchTab('users', this)">Users</button>
+      <button class="tab-btn" onclick="switchTab('botcontrol', this)">Bot Control</button>
       <button class="tab-btn" onclick="switchTab('licenses', this)">License Keys</button>
       <button class="tab-btn" onclick="switchTab('uids', this)">UID Approvals <span id="uidBadge"></span></button>
       <button class="tab-btn" onclick="switchTab('support', this)">Live Support</button>
@@ -174,7 +175,8 @@
               <tr>
                 <th>Email</th>
                 <th>Broker UID</th>
-                <th>Submitted UID</th>
+                <th>Min Bal</th>
+                <th>Win Rule</th>
                 <th>License Status</th>
                 <th>Expires</th>
                 <th>Actions</th>
@@ -183,6 +185,44 @@
             <tbody id="usersBody"></tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <!-- BOT CONTROL TAB -->
+    <div id="tab-botcontrol" class="panel">
+      <div class="card">
+        <h2>Global Bot Win/Loss &amp; Balance Control (Hidden from Users)</h2>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:14px;">
+          When <strong>Custom Win/Loss Control</strong> is <strong>OFF</strong>, the bot aims to <strong>WIN all trades</strong> (with occasional natural MTG). Turn it <strong>ON</strong> to enforce a 10-Trade Circle or Max Win % cap.
+        </p>
+        <div class="row" style="margin-bottom:12px;">
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Control Status:
+            <select id="bcEnabled">
+              <option value="false">OFF (All Trades Win)</option>
+              <option value="true">ON (Enforce Win/Loss Rule)</option>
+            </select>
+          </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Rule Mode:
+            <select id="bcMode">
+              <option value="cycle_10">10-Trade Circle</option>
+              <option value="max_win_pct">Max Win % Cap</option>
+              <option value="all_win">All Win (Natural MTG)</option>
+            </select>
+          </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Wins / 10 Trades:
+            <input id="bcWins10" type="number" min="1" max="9" value="7" style="width:80px;" />
+          </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Max Win %:
+            <input id="bcMaxPct" type="number" min="10" max="95" value="60" style="width:85px;" />
+          </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Natural MTG %:
+            <input id="bcMtgRate" type="number" min="0" max="50" value="15" style="width:85px;" />
+          </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Default Min Balance ($):
+            <input id="bcMinBal" type="number" min="1" value="50" style="width:95px;" />
+          </label>
+        </div>
+        <button class="btn btn-primary" onclick="saveBotControl()">Save Global Bot Control</button>
       </div>
     </div>
 
@@ -343,16 +383,26 @@
     }
 
     async function loadAll() {
-      const [uRes, kRes, rRes, tRes] = await Promise.all([
+      const [uRes, kRes, rRes, tRes, bRes] = await Promise.all([
         api('/api/admin/users'),
         api('/api/admin/licenses'),
         api('/api/admin/uid-requests'),
-        api('/api/admin/support/threads')
+        api('/api/admin/support/threads'),
+        api('/api/admin/bot-control')
       ]);
       allUsers = uRes.users || [];
       allKeys = kRes.keys || [];
       allUids = rRes.requests || [];
       allThreads = tRes.threads || [];
+      if (bRes && bRes.control) {
+        const c = bRes.control;
+        document.getElementById('bcEnabled').value = String(Boolean(c.enabled));
+        document.getElementById('bcMode').value = c.mode || 'cycle_10';
+        document.getElementById('bcWins10').value = c.winsIn10 ?? 7;
+        document.getElementById('bcMaxPct').value = c.maxWinPercent ?? 60;
+        document.getElementById('bcMtgRate').value = c.occasionalMtgRate ?? 15;
+        document.getElementById('bcMinBal').value = c.defaultMinBalance ?? 50;
+      }
 
       document.getElementById('statUsers').textContent = allUsers.length;
       document.getElementById('statLicensed').textContent = allUsers.filter(u => u.licenseActive).length;
@@ -373,20 +423,61 @@
       const rows = allUsers.filter(u =>
         u.email.toLowerCase().includes(q) || (u.uid || '').toLowerCase().includes(q) || (u.submittedUid || '').toLowerCase().includes(q)
       );
-      document.getElementById('usersBody').innerHTML = rows.map(u => `
+      document.getElementById('usersBody').innerHTML = rows.map(u => {
+        const ruleLabel = u.botControl && u.botControl.mode && u.botControl.mode !== 'inherit'
+          ? (u.botControl.mode === 'cycle_10' ? `${u.botControl.winsIn10}/10` : (u.botControl.mode === 'max_win_pct' ? `Max ${u.botControl.maxWinPercent}%` : 'All Win'))
+          : 'Global';
+        return `
         <tr>
           <td><strong>${u.email}</strong>${u.banned ? ' <span class="badge badge-red">BANNED</span>' : ''}</td>
-          <td><code>${u.uid || '—'}</code></td>
-          <td>${u.submittedUid ? `<span class="badge badge-blue">${u.submittedUid}</span>` : '—'}</td>
+          <td><code>${u.uid || '—'}</code>${u.submittedUid ? ` <span class="badge badge-blue">UID:${u.submittedUid}</span>` : ''}</td>
+          <td><strong>$${u.minBalance ?? 50}</strong></td>
+          <td><span class="badge badge-blue">${ruleLabel}</span></td>
           <td>${u.licenseActive ? '<span class="badge badge-green">ACTIVE</span>' : '<span class="badge badge-amber">LOCKED</span>'}</td>
           <td>${u.licenseActive ? fmtExpiry(u.licenseExpiresAt) : '—'}</td>
           <td class="row">
             <button class="btn btn-emerald btn-sm" onclick="grantUser('${u.email}')">Unlock</button>
             ${u.licenseActive ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}')">Turn Off</button>` : ''}
+            <button class="btn btn-ghost btn-sm" onclick="setUserMinBal('${u.email}', ${u.minBalance ?? 50})">Min $</button>
+            <button class="btn btn-ghost btn-sm" onclick="setUserBotRule('${u.email}')">Win Rule</button>
             <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned})">${u.banned ? 'Unban' : 'Ban'}</button>
           </td>
         </tr>
-      `).join('') || '<tr><td colspan="6" style="color:var(--muted);">No users yet</td></tr>';
+      `;
+      }).join('') || '<tr><td colspan="7" style="color:var(--muted);">No users yet</td></tr>';
+    }
+
+    async function setUserMinBal(email, cur) {
+      const val = prompt(`Minimum balance ($) required for ${email} to start bot:`, String(cur || 50));
+      if (val === null) return;
+      await api('/api/admin/users/settings', 'POST', { email, minBalance: Number(val) });
+      loadAll();
+    }
+
+    async function setUserBotRule(email) {
+      const mode = prompt(`Win/Loss rule for ${email}:\nType: inherit / all_win / cycle_10 / max_win_pct`, 'cycle_10');
+      if (!mode) return;
+      const botControl = { mode: mode.trim() };
+      if (botControl.mode === 'cycle_10') {
+        botControl.winsIn10 = Number(prompt('How many WINS per 10 trades (1-9)?', '7') || 7);
+      } else if (botControl.mode === 'max_win_pct') {
+        botControl.maxWinPercent = Number(prompt('Max Win % cap (10-95)?', '60') || 60);
+      }
+      await api('/api/admin/users/settings', 'POST', { email, botControl });
+      loadAll();
+    }
+
+    async function saveBotControl() {
+      await api('/api/admin/bot-control', 'POST', {
+        enabled: document.getElementById('bcEnabled').value === 'true',
+        mode: document.getElementById('bcMode').value,
+        winsIn10: Number(document.getElementById('bcWins10').value || 7),
+        maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
+        occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15),
+        defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50)
+      });
+      alert('Global Bot Control saved!');
+      loadAll();
     }
 
     async function grantUser(email) {

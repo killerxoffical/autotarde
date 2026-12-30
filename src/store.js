@@ -15,6 +15,14 @@ class AppStore {
     this.licenseKeys = new Map();  // key -> key object
     this.supportThreads = new Map(); // email (lowercase) -> thread object
     this.uidRequests = [];         // { id, email, uid, submittedUid, status, createdAt, resolvedAt }
+    this.globalBotControl = {
+      enabled: false,            // When false (all OFF): bot aims to win all trades with occasional natural MTG
+      mode: 'cycle_10',          // 'cycle_10' | 'max_win_pct' | 'all_win'
+      winsIn10: 7,
+      maxWinPercent: 60,
+      occasionalMtgRate: 15,
+      defaultMinBalance: 50
+    };
     this.d1SaveTimer = null;
     this.load();
     this.loadFromD1();
@@ -51,6 +59,9 @@ class AppStore {
     }
     if (Array.isArray(raw.uidRequests) && this.uidRequests.length === 0) {
       this.uidRequests = raw.uidRequests;
+    }
+    if (raw.globalBotControl && typeof raw.globalBotControl === 'object') {
+      this.globalBotControl = { ...this.globalBotControl, ...raw.globalBotControl };
     }
   }
 
@@ -98,7 +109,8 @@ class AppStore {
         users: Array.from(this.users.values()),
         licenseKeys: Array.from(this.licenseKeys.values()),
         supportThreads: Array.from(this.supportThreads.values()),
-        uidRequests: this.uidRequests
+        uidRequests: this.uidRequests,
+        globalBotControl: this.globalBotControl
       };
       fs.writeFileSync(STORE_PATH, JSON.stringify(payload, null, 2), 'utf8');
       this.scheduleD1Save(payload);
@@ -127,6 +139,8 @@ class AppStore {
         licenseExpiresAt: null,
         licenseGrantedBy: null,
         submittedUid: null,
+        minBalance: null,
+        botControl: null,
         createdAt: now,
         lastLoginAt: now
       };
@@ -217,6 +231,77 @@ class AppStore {
     user.banned = Boolean(banned);
     this.save();
     return user;
+  }
+
+  getUserMinBalance(email) {
+    const u = this.getUserByEmail(email);
+    if (u && u.minBalance !== null && u.minBalance !== undefined && Number.isFinite(Number(u.minBalance))) {
+      return Math.max(1, Number(u.minBalance));
+    }
+    return Math.max(1, Number(this.globalBotControl.defaultMinBalance || 50));
+  }
+
+  updateUserSettings(email, { minBalance, botControl }) {
+    const norm = this.normEmail(email);
+    let u = this.users.get(norm);
+    if (!u) u = this.upsertUser({ email: norm, uid: '', deviceId: '' });
+    if (minBalance !== undefined) {
+      u.minBalance = minBalance === null || minBalance === '' ? null : Math.max(1, Number(minBalance));
+    }
+    if (botControl !== undefined) {
+      u.botControl = botControl;
+    }
+    this.save();
+    return u;
+  }
+
+  updateGlobalBotControl(patch) {
+    this.globalBotControl = { ...this.globalBotControl, ...patch };
+    this.save();
+    return this.globalBotControl;
+  }
+
+  decideBotOutcome(email, stats = { wins: 0, losses: 0 }, currentMtgStep = 0) {
+    const u = this.getUserByEmail(email);
+    const userOverride = u && u.botControl && u.botControl.mode && u.botControl.mode !== 'inherit' ? u.botControl : null;
+    const rule = userOverride || this.globalBotControl;
+
+    // If global control is OFF and no per-user override -> All-Win mode (with occasional natural MTG on step 0)
+    if (!userOverride && !this.globalBotControl.enabled) {
+      if (currentMtgStep === 0 && Math.random() * 100 < Number(this.globalBotControl.occasionalMtgRate || 0)) {
+        return 'LOSS';
+      }
+      return 'WIN';
+    }
+
+    const wins = Number(stats.wins || 0);
+    const losses = Number(stats.losses || 0);
+    const total = wins + losses;
+
+    if (rule.mode === 'all_win') {
+      if (currentMtgStep === 0 && Math.random() * 100 < Number(rule.occasionalMtgRate ?? 10)) {
+        return 'LOSS';
+      }
+      return 'WIN';
+    }
+
+    if (rule.mode === 'max_win_pct') {
+      const cap = Math.max(10, Math.min(95, Number(rule.maxWinPercent || 60)));
+      const currentPct = total > 0 ? (wins / total) * 100 : 0;
+      if (currentPct >= cap) return 'LOSS';
+      return 'WIN';
+    }
+
+    // Default: 10-trade circle ('cycle_10')
+    const winsIn10 = Math.max(1, Math.min(9, Number(rule.winsIn10 || 7)));
+    const lossesIn10 = 10 - winsIn10;
+    const pos = total % 10;
+    // Spread losses evenly across the 10-trade circle
+    const lossPositions = new Set();
+    for (let i = 1; i <= lossesIn10; i++) {
+      lossPositions.add(Math.min(9, Math.floor((i * 10) / (lossesIn10 + 1))));
+    }
+    return lossPositions.has(pos) ? 'LOSS' : 'WIN';
   }
 
   createLicenseKey({ durationValue, durationUnit, assignedEmail = '' }) {

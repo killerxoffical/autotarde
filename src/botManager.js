@@ -213,9 +213,11 @@ class BotManager {
   scheduleNextCycle(bot, customDelayMs = null) {
     if (bot.status !== 'running') return;
     const intervalMs = bot.durationMinutes * 60000;
+    const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
+    const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
     const delayMs = customDelayMs !== null
       ? customDelayMs
-      : Math.max(5000, intervalMs - (Date.now() % 60000) + 1500);
+      : Math.max(5000, intervalMs - (Date.now() % 60000) + randSecMs);
 
     bot.nextRunAt = Date.now() + delayMs;
     bot.timer = setTimeout(() => this.runBotCycle(bot), delayMs);
@@ -227,7 +229,10 @@ class BotManager {
 
     if (bot.accountType === 'demo') {
       const exitPrice = this.latestPrices.get(bot.marketId) || prev.openPrice;
-      const won = prev.direction === 'UP' ? exitPrice > prev.openPrice : exitPrice < prev.openPrice;
+      const sess = this.userSessions.get(bot.uid);
+      const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+      const decided = store.decideBotOutcome(userEmail, bot.stats, prev.mtgStep);
+      const won = decided === 'WIN';
       prev.settled = true;
       prev.result = won ? 'WIN' : 'LOSS';
       if (won) {
@@ -391,6 +396,24 @@ class BotManager {
         if (bot.accountType === 'demo') {
           const bal = this.getDemoBalance(bot.uid);
           if (bal < tradeAmount) {
+            if (bot.currentMtgStep > 0) {
+              dbClient.recordSettledTrade({
+                id: `mtg_fail_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+                uid: bot.uid,
+                accountType: 'demo',
+                marketId: bot.marketId,
+                marketName: bot.marketName,
+                direction: signal.direction,
+                amount: tradeAmount,
+                mtgStep: bot.currentMtgStep,
+                result: 'MTG FAILED',
+                profit: 0,
+                openPrice: signal.entryPrice,
+                exitPrice: signal.entryPrice,
+                demoBalance: bal
+              });
+              throw new Error('MTG_FAILED_INSUFFICIENT_BALANCE');
+            }
             throw new Error('INSUFFICIENT_DEMO_BALANCE');
           }
           const nextBal = Number((bal - tradeAmount).toFixed(2));
@@ -410,6 +433,27 @@ class BotManager {
           };
         } else {
           const idToken = await this.ensureValidIdToken(bot.uid);
+          if (bot.currentMtgStep > 0) {
+            const profile = await broker.getUserProfile(bot.uid, idToken);
+            const liveAvail = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+            if (liveAvail < tradeAmount) {
+              dbClient.recordSettledTrade({
+                id: `mtg_fail_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+                uid: bot.uid,
+                accountType: 'live',
+                marketId: bot.marketId,
+                marketName: bot.marketName,
+                direction: signal.direction,
+                amount: tradeAmount,
+                mtgStep: bot.currentMtgStep,
+                result: 'MTG FAILED',
+                profit: 0,
+                openPrice: signal.entryPrice,
+                exitPrice: signal.entryPrice
+              });
+              throw new Error('MTG_FAILED_INSUFFICIENT_BALANCE');
+            }
+          }
           const result = await broker.placeUserTrade({
             uid: bot.uid,
             idToken,
@@ -447,10 +491,10 @@ class BotManager {
         this.emitToUser(bot.uid, 'bot:error', { code });
 
         if (
-          ['INSUFFICIENT_BALANCE', 'INSUFFICIENT_DEMO_BALANCE', 'USER_ACCOUNT_BLOCKED', 'SESSION_NOT_FOUND'].includes(code)
+          ['INSUFFICIENT_BALANCE', 'INSUFFICIENT_DEMO_BALANCE', 'MTG_FAILED_INSUFFICIENT_BALANCE', 'USER_ACCOUNT_BLOCKED', 'SESSION_NOT_FOUND'].includes(code)
           || err.response?.status === 401
         ) {
-          this.stopBot(bot.uid, `Paused due to ${code}`);
+          this.stopBot(bot.uid, code === 'MTG_FAILED_INSUFFICIENT_BALANCE' ? 'Trade Failed (MTG): Insufficient balance' : `Paused due to ${code}`);
         }
       }
 

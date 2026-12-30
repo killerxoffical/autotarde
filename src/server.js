@@ -91,8 +91,8 @@ const supportThreads = new Map(); // uid -> { uid, email, messages: [...] }
 const dynamicConfig = {
   maintenance: process.env.APP_MAINTENANCE === 'true',
   maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
-  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '15', 10),
-  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.9.0',
+  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '16', 10),
+  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.9.1',
   apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
   forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
   bannedUids: new Set(String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
@@ -185,6 +185,9 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
     licenseKey: u.licenseKey,
     licenseGrantedBy: u.licenseGrantedBy,
     submittedUid: u.submittedUid,
+    minBalance: store.getUserMinBalance(u.email),
+    customMinBalance: u.minBalance,
+    botControl: u.botControl || { mode: 'inherit' },
     lastLoginAt: u.lastLoginAt,
     createdAt: u.createdAt
   })).sort((a, b) => (b.lastLoginAt || 0) - (a.lastLoginAt || 0));
@@ -227,6 +230,22 @@ app.post('/api/admin/users/ban', requireAdmin, (req, res) => {
     botManager.emitToUser(user.uid, 'app:banned', { caseId: `#ZT-${user.uid.slice(0, 5).toUpperCase()}` });
   }
   res.json({ ok: true, user });
+});
+
+app.post('/api/admin/users/settings', requireAdmin, (req, res) => {
+  const { email, minBalance, botControl } = req.body || {};
+  if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
+  const user = store.updateUserSettings(email, { minBalance, botControl });
+  res.json({ ok: true, user, minBalance: store.getUserMinBalance(email) });
+});
+
+app.get('/api/admin/bot-control', requireAdmin, (_req, res) => {
+  res.json({ ok: true, control: store.globalBotControl });
+});
+
+app.post('/api/admin/bot-control', requireAdmin, (req, res) => {
+  const control = store.updateGlobalBotControl(req.body || {});
+  res.json({ ok: true, control });
 });
 
 app.get('/api/admin/licenses', requireAdmin, (_req, res) => {
@@ -452,6 +471,7 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
       ok: true,
       token: appToken,
       license: store.getLicenseInfo(authData.email),
+      minStartBalance: store.getUserMinBalance(authData.email),
       user: {
         uid: authData.uid,
         email: authData.email,
@@ -505,9 +525,14 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
       return res.status(403).json({ ok: false, error: 'LICENSE_REQUIRED' });
     }
 
+    const minStartBalance = store.getUserMinBalance(req.user.email);
+
     // Pre-check balance before starting bot
     if (mode === 'demo') {
       const demoBal = botManager.getDemoBalance(req.user.uid);
+      if (demoBal < minStartBalance) {
+        return res.status(400).json({ ok: false, error: `Minimum $${minStartBalance} balance required to start bot` });
+      }
       if (demoBal < tradeAmount) {
         return res.status(400).json({ ok: false, error: 'INSUFFICIENT_DEMO_BALANCE' });
       }
@@ -515,6 +540,9 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
       const idToken = await botManager.ensureValidIdToken(req.user.uid);
       const profile = await broker.getUserProfile(req.user.uid, idToken);
       const liveBal = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+      if (liveBal < minStartBalance) {
+        return res.status(400).json({ ok: false, error: `Minimum $${minStartBalance} balance required to start bot` });
+      }
       if (liveBal < tradeAmount) {
         return res.status(400).json({ ok: false, error: 'INSUFFICIENT_LIVE_BALANCE' });
       }
@@ -588,6 +616,7 @@ app.get('/api/bot/status', rateLimit(60), checkAppHeader, requireAuth, async (re
       liveBalance,
       demoBalance: botManager.getDemoBalance(req.user.uid),
       license: store.getLicenseInfo(req.user.email),
+      minStartBalance: store.getUserMinBalance(req.user.email),
       bot: botManager.getBotStatus(req.user.uid)
     });
   } catch (err) {
