@@ -17,7 +17,9 @@ process.on('uncaughtException', (err) => console.error('[UncaughtException]', er
 process.on('unhandledRejection', (err) => console.error('[UnhandledRejection]', err));
 
 const app = express();
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: false
+}));
 app.use(cors());
 app.use(express.json({ limit: '64kb' }));
 
@@ -100,6 +102,7 @@ function requireAdmin(_req, _res, next) {
 }
 
 app.get('/admin', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, '..', 'public', 'admin.html'));
 });
 
