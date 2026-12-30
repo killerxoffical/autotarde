@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const broker = require('./brokerClient');
 const dbClient = require('./dbClient');
+const store = require('./store');
 const { generateSignal } = require('./signalEngine');
 
 const MIN_TRADE_AMOUNT = 1;
@@ -341,6 +342,16 @@ class BotManager {
     if (bot.status !== 'running') return;
 
     try {
+      if (bot.accountType === 'live') {
+        const sess = this.userSessions.get(bot.uid);
+        const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+        if (!userEmail || !store.isLicenseValid(userEmail)) {
+          this.stopBot(bot.uid, 'Real trading license expired or turned off by admin');
+          this.emitToUser(bot.uid, 'bot:error', { code: 'LICENSE_REQUIRED' });
+          return;
+        }
+      }
+
       await this.resolvePreviousTradeIfNeeded(bot);
 
       const candles = await broker.getMarketHistory(bot.marketId);

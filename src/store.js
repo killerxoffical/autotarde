@@ -1,0 +1,383 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+
+const REFERRAL_URL = 'https://ictexus.iceiy.com/?ref=00000013';
+
+class AppStore {
+  constructor() {
+    this.users = new Map();        // email (lowercase) -> user object
+    this.licenseKeys = new Map();  // key -> key object
+    this.supportThreads = new Map(); // email (lowercase) -> thread object
+    this.uidRequests = [];         // { id, email, uid, submittedUid, status, createdAt, resolvedAt }
+    this.load();
+  }
+
+  load() {
+    try {
+      if (!fs.existsSync(STORE_PATH)) return;
+      const raw = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+      if (Array.isArray(raw.users)) {
+        for (const u of raw.users) {
+          if (u && u.email) this.users.set(u.email.toLowerCase(), u);
+        }
+      }
+      if (Array.isArray(raw.licenseKeys)) {
+        for (const k of raw.licenseKeys) {
+          if (k && k.key) this.licenseKeys.set(k.key, k);
+        }
+      }
+      if (Array.isArray(raw.supportThreads)) {
+        for (const t of raw.supportThreads) {
+          if (t && t.email) this.supportThreads.set(t.email.toLowerCase(), t);
+        }
+      }
+      if (Array.isArray(raw.uidRequests)) {
+        this.uidRequests = raw.uidRequests;
+      }
+    } catch (err) {
+      console.warn('[Store] Load warning:', err.message);
+    }
+  }
+
+  save() {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      const payload = {
+        users: Array.from(this.users.values()),
+        licenseKeys: Array.from(this.licenseKeys.values()),
+        supportThreads: Array.from(this.supportThreads.values()),
+        uidRequests: this.uidRequests
+      };
+      fs.writeFileSync(STORE_PATH, JSON.stringify(payload, null, 2), 'utf8');
+    } catch (err) {
+      console.warn('[Store] Save warning:', err.message);
+    }
+  }
+
+  normEmail(email) {
+    return String(email || '').trim().toLowerCase();
+  }
+
+  upsertUser({ email, uid, deviceId }) {
+    const key = this.normEmail(email);
+    if (!key) return null;
+    const now = Date.now();
+    let user = this.users.get(key);
+    if (!user) {
+      user = {
+        email: key,
+        uid: uid || '',
+        deviceId: deviceId || '',
+        banned: false,
+        licenseActive: false,
+        licenseKey: null,
+        licenseExpiresAt: null,
+        licenseGrantedBy: null,
+        submittedUid: null,
+        createdAt: now,
+        lastLoginAt: now
+      };
+      this.users.set(key, user);
+    } else {
+      if (uid) user.uid = uid;
+      if (deviceId) user.deviceId = deviceId;
+      user.lastLoginAt = now;
+    }
+    this.save();
+    return user;
+  }
+
+  getUserByEmail(email) {
+    return this.users.get(this.normEmail(email)) || null;
+  }
+
+  getUserByUid(uid) {
+    for (const u of this.users.values()) {
+      if (u.uid === uid) return u;
+    }
+    return null;
+  }
+
+  isLicenseValid(email) {
+    const u = this.getUserByEmail(email);
+    if (!u || !u.licenseActive) return false;
+    if (u.licenseExpiresAt && Date.now() > u.licenseExpiresAt) {
+      u.licenseActive = false;
+      this.save();
+      return false;
+    }
+    return true;
+  }
+
+  getLicenseInfo(email) {
+    const u = this.getUserByEmail(email);
+    const active = this.isLicenseValid(email);
+    return {
+      active,
+      expiresAt: active ? (u?.licenseExpiresAt || null) : null,
+      key: active ? (u?.licenseKey || null) : null
+    };
+  }
+
+  computeExpiresAt(durationValue, durationUnit) {
+    const val = Number(durationValue);
+    if (durationUnit === 'lifetime' || !Number.isFinite(val) || val <= 0) {
+      return null; // Lifetime
+    }
+    const mult = {
+      minutes: 60 * 1000,
+      hours: 60 * 60 * 1000,
+      days: 24 * 60 * 60 * 1000
+    }[durationUnit] || (24 * 60 * 60 * 1000);
+    return Date.now() + Math.round(val * mult);
+  }
+
+  grantUserLicense(email, { durationValue, durationUnit, grantedBy = 'admin', key = null }) {
+    const norm = this.normEmail(email);
+    let user = this.users.get(norm);
+    if (!user) {
+      user = this.upsertUser({ email: norm, uid: '', deviceId: '' });
+    }
+    user.licenseActive = true;
+    user.licenseExpiresAt = this.computeExpiresAt(durationValue, durationUnit);
+    user.licenseGrantedBy = grantedBy;
+    if (key) user.licenseKey = key;
+    this.save();
+    return user;
+  }
+
+  revokeUserLicense(email) {
+    const user = this.getUserByEmail(email);
+    if (!user) return null;
+    user.licenseActive = false;
+    user.licenseExpiresAt = null;
+    this.save();
+    return user;
+  }
+
+  setEmailBanned(email, banned) {
+    const norm = this.normEmail(email);
+    let user = this.users.get(norm);
+    if (!user) {
+      user = this.upsertUser({ email: norm, uid: '', deviceId: '' });
+    }
+    user.banned = Boolean(banned);
+    this.save();
+    return user;
+  }
+
+  createLicenseKey({ durationValue, durationUnit, assignedEmail = '' }) {
+    const rand = () => crypto.randomBytes(2).toString('hex').toUpperCase();
+    const key = `ZT-${rand()}-${rand()}-${rand()}`;
+    const label = durationUnit === 'lifetime'
+      ? 'Lifetime'
+      : `${durationValue} ${durationUnit}`;
+    const record = {
+      key,
+      durationValue: durationUnit === 'lifetime' ? 0 : Number(durationValue || 30),
+      durationUnit: durationUnit || 'days',
+      durationLabel: label,
+      assignedEmail: this.normEmail(assignedEmail),
+      createdAt: Date.now(),
+      claimedByEmail: null,
+      claimedAt: null,
+      revoked: false
+    };
+    this.licenseKeys.set(key, record);
+    this.save();
+    return record;
+  }
+
+  revokeLicenseKey(key) {
+    const rec = this.licenseKeys.get(String(key || '').trim().toUpperCase());
+    if (!rec) return null;
+    rec.revoked = true;
+    if (rec.claimedByEmail) {
+      const u = this.getUserByEmail(rec.claimedByEmail);
+      if (u && u.licenseKey === rec.key) {
+        u.licenseActive = false;
+        u.licenseExpiresAt = null;
+      }
+    }
+    this.save();
+    return rec;
+  }
+
+  claimLicenseKey(email, rawKey) {
+    const norm = this.normEmail(email);
+    const cleanKey = String(rawKey || '').trim().toUpperCase();
+    const rec = this.licenseKeys.get(cleanKey);
+    if (!rec) return { ok: false, error: 'INVALID_LICENSE_KEY' };
+    if (rec.revoked) return { ok: false, error: 'LICENSE_KEY_REVOKED' };
+    if (rec.claimedByEmail && rec.claimedByEmail !== norm) {
+      return { ok: false, error: 'LICENSE_KEY_ALREADY_USED' };
+    }
+    if (rec.assignedEmail && rec.assignedEmail !== norm) {
+      return { ok: false, error: 'LICENSE_KEY_ASSIGNED_TO_OTHER_EMAIL' };
+    }
+    rec.claimedByEmail = norm;
+    rec.claimedAt = Date.now();
+    const user = this.grantUserLicense(norm, {
+      durationValue: rec.durationValue,
+      durationUnit: rec.durationUnit,
+      grantedBy: 'key',
+      key: rec.key
+    });
+    this.save();
+    return { ok: true, user, license: this.getLicenseInfo(norm) };
+  }
+
+  getOrCreateThread(email, uid = '') {
+    const norm = this.normEmail(email || uid);
+    let thread = this.supportThreads.get(norm);
+    if (!thread) {
+      thread = {
+        email: norm,
+        uid: uid || '',
+        lang: 'bn',
+        liveAdmin: false,
+        awaitingUid: false,
+        messages: []
+      };
+      this.supportThreads.set(norm, thread);
+    } else if (uid && !thread.uid) {
+      thread.uid = uid;
+    }
+    return thread;
+  }
+
+  submitUidRequest({ email, uid, submittedUid }) {
+    const norm = this.normEmail(email);
+    const cleanUid = String(submittedUid || '').trim();
+    if (!cleanUid) return null;
+    const u = this.getUserByEmail(norm);
+    if (u) {
+      u.submittedUid = cleanUid;
+    }
+    const reqObj = {
+      id: `uid_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      email: norm,
+      uid: uid || u?.uid || '',
+      submittedUid: cleanUid,
+      status: 'pending',
+      createdAt: Date.now(),
+      resolvedAt: null
+    };
+    this.uidRequests.unshift(reqObj);
+    if (this.uidRequests.length > 200) this.uidRequests.length = 200;
+    this.save();
+    return reqObj;
+  }
+
+  resolveUidRequest(reqId, approve, { durationValue = 30, durationUnit = 'days' } = {}) {
+    const item = this.uidRequests.find((r) => r.id === reqId);
+    if (!item) return null;
+    item.status = approve ? 'approved' : 'rejected';
+    item.resolvedAt = Date.now();
+    let user = null;
+    if (approve) {
+      user = this.grantUserLicense(item.email, {
+        durationValue,
+        durationUnit,
+        grantedBy: 'uid_approval'
+      });
+    }
+    this.save();
+    return { item, user };
+  }
+
+  handleSupportMessage({ email, uid, text, lang, action }) {
+    const thread = this.getOrCreateThread(email, uid);
+    if (lang === 'bn' || lang === 'en') thread.lang = lang;
+    const activeLang = thread.lang || 'bn';
+
+    const userMsg = {
+      id: `sup_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      sender: 'user',
+      text: String(text || '').trim(),
+      ts: Date.now()
+    };
+    thread.messages.push(userMsg);
+
+    const lower = userMsg.text.toLowerCase();
+    let botReplyText = null;
+    let createdUidRequest = null;
+
+    if (action === 'q_live_chat' || lower.includes('live chat') || lower.includes('লাইভ চ্যাট') || lower.includes('admin chat')) {
+      thread.liveAdmin = true;
+      thread.awaitingUid = false;
+      botReplyText = activeLang === 'bn'
+        ? 'আপনাকে লাইভ অ্যাডমিন চ্যাটে যুক্ত করা হয়েছে। আপনার প্রশ্ন লিখুন, অ্যাডমিন শীঘ্রই এখানে উত্তর দেবেন।'
+        : 'You are now connected to Live Admin Chat. Type your message and our admin will reply shortly.';
+    } else if (action === 'q_license' || lower.includes('kivabe pabo') || lower.includes('কিভাবে পাবো') || lower.includes('how to get') || (lower.includes('license') && !lower.includes('claim')) || lower.includes('লাইসেন্স')) {
+      thread.liveAdmin = false;
+      thread.awaitingUid = false;
+      botReplyText = activeLang === 'bn'
+        ? `লাইসেন্স পেতে নিচের অফিসিয়াল লিংক থেকে একাউন্ট তৈরি করুন:\n${REFERRAL_URL}\n\nএই লিংকে একাউন্ট করে কমপক্ষে $50 ডিপোজিট করলে লাইসেন্স আনলক হবে। ডিপোজিট হয়ে গেলে "আমি ডিপোজিট করেছি" লিখুন অথবা বাটনে চাপ দিন।`
+        : `To get your Real Trading License, create an account using our official link:\n${REFERRAL_URL}\n\nDeposit at least $50 into that account. Once completed, tap "I have deposited" or reply "done".`;
+    } else if (action === 'q_deposited' || lower.includes('ami korchi') || lower.includes('করেছি') || lower.includes('deposited') || lower === 'done') {
+      thread.liveAdmin = false;
+      thread.awaitingUid = true;
+      botReplyText = activeLang === 'bn'
+        ? 'অসাধারণ! অনুগ্রহ করে আপনার ব্রোকার একাউন্টের UID নম্বরটি লিখে পাঠান। অ্যাডমিন চেক করে আপনার রিয়েল ব্যালেন্স ট্রেডিং আনলক করে দেবেন।'
+        : 'Awesome! Please send your Broker Account UID number. Our admin will verify your deposit and unlock Real Trading.';
+    } else if (action === 'submit_uid' || (thread.awaitingUid && /^[a-zA-Z0-9_-]{4,32}$/.test(userMsg.text))) {
+      thread.awaitingUid = false;
+      createdUidRequest = this.submitUidRequest({ email: thread.email, uid: thread.uid, submittedUid: userMsg.text });
+      botReplyText = activeLang === 'bn'
+        ? `আপনার UID (${userMsg.text}) অ্যাডমিনের কাছে পাঠানো হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলেই আপনার রিয়েল ট্রেডিং অটোমেটিক আনলক হয়ে যাবে।`
+        : `Your UID (${userMsg.text}) has been submitted to the Admin! Once approved, Real Trading will unlock automatically.`;
+    } else if (action === 'q_how_works' || lower.includes('কিভাবে কাজ') || lower.includes('kivabe kaj') || lower.includes('how does')) {
+      botReplyText = activeLang === 'bn'
+        ? 'ZERO TRADE রিয়েল-টাইম মার্কেট ক্যান্ডেল ও ভোলাটিলিটি বিশ্লেষণ করে অটোমেটিক সিগন্যাল তৈরি করে এবং প্রতিটি নতুন ক্যান্ডেলে এন্ট্রি নেয়। রিয়েল বা ডেমো মোডে MTG রিকভারি সিস্টেম সহ সম্পূর্ণ অটোমেটেড ট্রেডিং চলে।'
+        : 'ZERO TRADE analyzes real-time market candles and momentum to generate high-accuracy signals, executing trades automatically at candle open with optional MTG recovery in Real or Demo mode.';
+    } else if (action === 'q_purpose' || lower.includes('কাজ কি') || lower.includes('kaj ki') || lower.includes('what does')) {
+      botReplyText = activeLang === 'bn'
+        ? 'এটি আপনার ব্রোকার একাউন্টের জন্য একটি অটো ট্রেডিং অ্যাসিস্ট্যান্ট। এটি নিজে থেকে মার্কেট সিগন্যাল খুঁজে, ব্যালেন্স ও MTG ম্যানেজ করে আপনার হয়ে অটো ট্রেড নেয়।'
+        : 'ZERO TRADE is an automated trading assistant for your broker account. It finds market signals, manages your stake & MTG recovery, and executes trades automatically.';
+    } else if (!thread.liveAdmin) {
+      botReplyText = activeLang === 'bn'
+        ? 'আপনার মেসেজটি আমরা পেয়েছি। দ্রুত উত্তরের জন্য উপরের যেকোনো প্রশ্ন সিলেক্ট করুন অথবা "লাইভ চ্যাট (Admin)" বাটনে ক্লিক করে সরাসরি অ্যাডমিনের সাথে কথা বলুন।'
+        : 'We received your message. Select a quick question above for instant help, or tap "Live Chat (Admin)" to speak directly with our admin.';
+    }
+
+    let botMsg = null;
+    if (botReplyText) {
+      botMsg = {
+        id: `sup_${Date.now() + 1}_${crypto.randomBytes(2).toString('hex')}`,
+        sender: 'bot',
+        text: botReplyText,
+        ts: Date.now() + 1
+      };
+      thread.messages.push(botMsg);
+    }
+
+    if (thread.messages.length > 150) {
+      thread.messages = thread.messages.slice(-150);
+    }
+    this.save();
+    return { userMsg, botMsg, thread, createdUidRequest };
+  }
+
+  addAdminReply(email, text) {
+    const thread = this.getOrCreateThread(email);
+    const msg = {
+      id: `sup_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      sender: 'admin',
+      text: String(text || '').trim(),
+      ts: Date.now()
+    };
+    thread.messages.push(msg);
+    if (thread.messages.length > 150) {
+      thread.messages = thread.messages.slice(-150);
+    }
+    this.save();
+    return { msg, thread };
+  }
+}
+
+module.exports = new AppStore();

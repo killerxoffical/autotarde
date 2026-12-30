@@ -11,6 +11,7 @@ const config = require('./config');
 const broker = require('./brokerClient');
 const botManager = require('./botManager');
 const dbClient = require('./dbClient');
+const store = require('./store');
 
 process.on('uncaughtException', (err) => console.error('[UncaughtException]', err));
 process.on('unhandledRejection', (err) => console.error('[UnhandledRejection]', err));
@@ -54,6 +55,14 @@ function requireAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, config.JWT_SECRET);
+    const emailBan = decoded.email && (dynamicConfig.bannedEmails.has(String(decoded.email).toLowerCase()) || store.getUserByEmail(decoded.email)?.banned);
+    if (emailBan || dynamicConfig.bannedUids.has(decoded.uid)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'APP_BANNED',
+        caseId: `#ZT-${String(decoded.uid || '').slice(0, 5).toUpperCase()}`
+      });
+    }
     botManager.restoreSessionFromToken(decoded);
     req.user = decoded;
     next();
@@ -77,11 +86,12 @@ const supportThreads = new Map(); // uid -> { uid, email, messages: [...] }
 const dynamicConfig = {
   maintenance: process.env.APP_MAINTENANCE === 'true',
   maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
-  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '14', 10),
-  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.8.4',
+  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '15', 10),
+  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.9.0',
   apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
   forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
   bannedUids: new Set(String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
+  bannedEmails: new Set(String(process.env.BANNED_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
   bannedDevices: new Set(String(process.env.BANNED_DEVICES || '').split(',').map((s) => s.trim()).filter(Boolean))
 };
 
@@ -110,12 +120,17 @@ app.get('/download/app-release.apk', (_req, res) => {
 app.get('/api/app/config', rateLimit(120), checkAppHeader, (req, res) => {
   const deviceId = String(req.query.deviceId || '').trim();
   const uid = String(req.query.uid || '').trim();
-  const isBanned = (deviceId && dynamicConfig.bannedDevices.has(deviceId)) || (uid && dynamicConfig.bannedUids.has(uid));
+  const email = String(req.query.email || '').trim().toLowerCase();
+  const isBanned = Boolean(
+    (deviceId && dynamicConfig.bannedDevices.has(deviceId)) ||
+    (uid && dynamicConfig.bannedUids.has(uid)) ||
+    (email && (dynamicConfig.bannedEmails.has(email) || store.getUserByEmail(email)?.banned))
+  );
 
   res.json({
     ok: true,
     isBanned,
-    banCaseId: isBanned ? `#ZT-${(uid || deviceId).slice(0, 5).toUpperCase()}` : null,
+    banCaseId: isBanned ? `#ZT-${(uid || deviceId || email).slice(0, 5).toUpperCase()}` : null,
     maintenance: dynamicConfig.maintenance,
     maintenanceEta: dynamicConfig.maintenanceEta,
     latestVersionCode: dynamicConfig.latestVersionCode,
@@ -123,8 +138,8 @@ app.get('/api/app/config', rateLimit(120), checkAppHeader, (req, res) => {
     apkUrl: dynamicConfig.apkUrl,
     forceUpdate: dynamicConfig.forceUpdate,
     changelog: [
-      'ZERO TRADE rebrand + Remember Me auto-login',
-      'Live Support chat with Admin Panel + OTC labels'
+      'Smart Bangla/English Auto-Support + Live Admin Chat',
+      'Real Trading License Gate + Light-Only 3D Interface'
     ]
   });
 });
@@ -140,61 +155,205 @@ app.post('/api/admin/config', requireAdmin, (req, res) => {
   if (b.forceUpdate !== undefined) dynamicConfig.forceUpdate = Boolean(b.forceUpdate);
   if (b.banUid) dynamicConfig.bannedUids.add(String(b.banUid).trim());
   if (b.unbanUid) dynamicConfig.bannedUids.delete(String(b.unbanUid).trim());
+  if (b.banEmail) {
+    const em = String(b.banEmail).trim().toLowerCase();
+    dynamicConfig.bannedEmails.add(em);
+    store.setEmailBanned(em, true);
+  }
+  if (b.unbanEmail) {
+    const em = String(b.unbanEmail).trim().toLowerCase();
+    dynamicConfig.bannedEmails.delete(em);
+    store.setEmailBanned(em, false);
+  }
   res.json({ ok: true });
 });
 
-// User Live Support endpoints
-app.get('/api/support/messages', rateLimit(60), checkAppHeader, requireAuth, (req, res) => {
-  const thread = supportThreads.get(req.user.uid);
-  res.json({ ok: true, messages: thread ? thread.messages : [] });
+// Admin: Users & License Management
+app.get('/api/admin/users', requireAdmin, (_req, res) => {
+  const list = Array.from(store.users.values()).map((u) => ({
+    email: u.email,
+    uid: u.uid,
+    banned: Boolean(u.banned || dynamicConfig.bannedEmails.has(u.email)),
+    licenseActive: store.isLicenseValid(u.email),
+    licenseExpiresAt: u.licenseExpiresAt,
+    licenseKey: u.licenseKey,
+    licenseGrantedBy: u.licenseGrantedBy,
+    submittedUid: u.submittedUid,
+    lastLoginAt: u.lastLoginAt,
+    createdAt: u.createdAt
+  })).sort((a, b) => (b.lastLoginAt || 0) - (a.lastLoginAt || 0));
+  res.json({ ok: true, users: list });
 });
 
-app.post('/api/support/send', rateLimit(30), checkAppHeader, requireAuth, (req, res) => {
-  const text = String(req.body?.text || '').trim();
-  if (!text) return res.status(400).json({ ok: false, error: 'MESSAGE_REQUIRED' });
-
-  let thread = supportThreads.get(req.user.uid);
-  if (!thread) {
-    thread = { uid: req.user.uid, email: req.user.email || req.user.uid, messages: [] };
-    supportThreads.set(req.user.uid, thread);
+app.post('/api/admin/users/license', requireAdmin, (req, res) => {
+  const { email, action, durationValue, durationUnit } = req.body || {};
+  if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
+  const norm = store.normEmail(email);
+  let user;
+  if (action === 'revoke') {
+    user = store.revokeUserLicense(norm);
+    if (user?.uid) {
+      botManager.stopBot(user.uid, 'Real trading license turned off by admin');
+      botManager.emitToUser(user.uid, 'bot:error', { code: 'LICENSE_REQUIRED' });
+    }
+  } else {
+    user = store.grantUserLicense(norm, {
+      durationValue: Number(durationValue || 30),
+      durationUnit: durationUnit || 'days',
+      grantedBy: 'admin'
+    });
   }
-  const msg = { id: `sup_${Date.now()}`, sender: 'user', text, ts: Date.now() };
-  thread.messages.push(msg);
-  if (thread.messages.length > 100) thread.messages.shift();
-  res.json({ ok: true, message: msg });
+  if (user?.uid) {
+    botManager.emitToUser(user.uid, 'license:updated', store.getLicenseInfo(norm));
+  }
+  res.json({ ok: true, user, license: store.getLicenseInfo(norm) });
 });
 
-// Admin Live Support endpoints
+app.post('/api/admin/users/ban', requireAdmin, (req, res) => {
+  const { email, banned } = req.body || {};
+  if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
+  const norm = store.normEmail(email);
+  if (banned) dynamicConfig.bannedEmails.add(norm);
+  else dynamicConfig.bannedEmails.delete(norm);
+  const user = store.setEmailBanned(norm, Boolean(banned));
+  if (banned && user?.uid) {
+    botManager.stopBot(user.uid, 'Account banned by admin');
+    botManager.emitToUser(user.uid, 'app:banned', { caseId: `#ZT-${user.uid.slice(0, 5).toUpperCase()}` });
+  }
+  res.json({ ok: true, user });
+});
+
+app.get('/api/admin/licenses', requireAdmin, (_req, res) => {
+  const list = Array.from(store.licenseKeys.values()).sort((a, b) => b.createdAt - a.createdAt);
+  res.json({ ok: true, keys: list });
+});
+
+app.post('/api/admin/licenses/create', requireAdmin, (req, res) => {
+  const { durationValue, durationUnit, assignedEmail } = req.body || {};
+  const rec = store.createLicenseKey({ durationValue, durationUnit, assignedEmail });
+  res.json({ ok: true, key: rec });
+});
+
+app.post('/api/admin/licenses/revoke', requireAdmin, (req, res) => {
+  const { key } = req.body || {};
+  const rec = store.revokeLicenseKey(key);
+  if (!rec) return res.status(404).json({ ok: false, error: 'KEY_NOT_FOUND' });
+  if (rec.claimedByEmail) {
+    const u = store.getUserByEmail(rec.claimedByEmail);
+    if (u?.uid) {
+      botManager.stopBot(u.uid, 'License key revoked by admin');
+      botManager.emitToUser(u.uid, 'license:updated', store.getLicenseInfo(rec.claimedByEmail));
+    }
+  }
+  res.json({ ok: true, key: rec });
+});
+
+app.get('/api/admin/uid-requests', requireAdmin, (_req, res) => {
+  res.json({ ok: true, requests: store.uidRequests });
+});
+
+app.post('/api/admin/uid-requests/resolve', requireAdmin, (req, res) => {
+  const { id, approve, durationValue = 30, durationUnit = 'days' } = req.body || {};
+  const out = store.resolveUidRequest(id, Boolean(approve), { durationValue, durationUnit });
+  if (!out) return res.status(404).json({ ok: false, error: 'REQUEST_NOT_FOUND' });
+  const { item, user } = out;
+  const thread = store.getOrCreateThread(item.email, item.uid);
+  const replyText = approve
+    ? (thread.lang === 'bn'
+      ? `অভিনন্দন! আপনার UID (${item.submittedUid}) অ্যাপ্রুভ করা হয়েছে। রিয়েল ট্রেডিং এখন আনলক হয়ে গেছে!`
+      : `Congratulations! Your UID (${item.submittedUid}) has been approved. Real Trading is now unlocked!`)
+    : (thread.lang === 'bn'
+      ? `দুঃখিত, আপনার UID (${item.submittedUid}) যাচাই করা যায়নি। অনুগ্রহ করে সঠিক ডিপোজিট ও UID নিশ্চিত করে আবার পাঠান।`
+      : `Sorry, your UID (${item.submittedUid}) could not be verified. Please check your deposit and try again.`);
+  const { msg } = store.addAdminReply(item.email, replyText);
+  const targetUid = user?.uid || item.uid;
+  if (targetUid) {
+    botManager.emitToUser(targetUid, 'support:message', msg);
+    botManager.emitToUser(targetUid, 'license:updated', store.getLicenseInfo(item.email));
+  }
+  res.json({ ok: true, request: item, license: store.getLicenseInfo(item.email) });
+});
+
+// User License Claim endpoint
+app.post('/api/license/claim', rateLimit(20), checkAppHeader, requireAuth, (req, res) => {
+  const key = String(req.body?.key || '').trim();
+  if (!key) return res.status(400).json({ ok: false, error: 'LICENSE_KEY_REQUIRED' });
+  const result = store.claimLicenseKey(req.user.email, key);
+  if (!result.ok) return res.status(400).json(result);
+  res.json({ ok: true, license: result.license });
+});
+
+// User Live Support endpoints (with Bangla/English Auto-Bot + Live Admin Chat)
+app.get('/api/support/messages', rateLimit(60), checkAppHeader, requireAuth, (req, res) => {
+  const thread = store.getOrCreateThread(req.user.email, req.user.uid);
+  res.json({
+    ok: true,
+    lang: thread.lang || 'bn',
+    liveAdmin: Boolean(thread.liveAdmin),
+    awaitingUid: Boolean(thread.awaitingUid),
+    messages: thread.messages
+  });
+});
+
+app.post('/api/support/lang', rateLimit(30), checkAppHeader, requireAuth, (req, res) => {
+  const lang = req.body?.lang === 'en' ? 'en' : 'bn';
+  const thread = store.getOrCreateThread(req.user.email, req.user.uid);
+  thread.lang = lang;
+  store.save();
+  res.json({ ok: true, lang });
+});
+
+app.post('/api/support/send', rateLimit(40), checkAppHeader, requireAuth, (req, res) => {
+  const text = String(req.body?.text || '').trim();
+  const lang = req.body?.lang === 'en' ? 'en' : (req.body?.lang === 'bn' ? 'bn' : undefined);
+  const action = req.body?.action ? String(req.body.action) : undefined;
+  if (!text && !action) return res.status(400).json({ ok: false, error: 'MESSAGE_REQUIRED' });
+
+  const out = store.handleSupportMessage({
+    email: req.user.email,
+    uid: req.user.uid,
+    text: text || action,
+    lang,
+    action
+  });
+  res.json({
+    ok: true,
+    message: out.userMsg,
+    botMessage: out.botMsg,
+    liveAdmin: Boolean(out.thread.liveAdmin),
+    awaitingUid: Boolean(out.thread.awaitingUid)
+  });
+});
+
+// Admin Live Support endpoints (keyed by email)
 app.get('/api/admin/support/threads', requireAdmin, (_req, res) => {
-  const list = Array.from(supportThreads.values()).map((t) => ({
-    uid: t.uid,
+  const list = Array.from(store.supportThreads.values()).map((t) => ({
     email: t.email,
+    uid: t.uid,
+    lang: t.lang || 'bn',
+    liveAdmin: Boolean(t.liveAdmin),
     lastMessage: t.messages.length ? t.messages[t.messages.length - 1].text : '',
     updatedAt: t.messages.length ? t.messages[t.messages.length - 1].ts : 0
   })).sort((a, b) => b.updatedAt - a.updatedAt);
   res.json({ ok: true, threads: list });
 });
 
-app.get('/api/admin/support/messages/:uid', requireAdmin, (req, res) => {
-  const thread = supportThreads.get(req.params.uid);
-  res.json({ ok: true, messages: thread ? thread.messages : [] });
+app.get('/api/admin/support/messages/:email', requireAdmin, (req, res) => {
+  const email = decodeURIComponent(req.params.email || '');
+  const thread = store.supportThreads.get(store.normEmail(email));
+  res.json({ ok: true, messages: thread ? thread.messages : [], thread });
 });
 
 app.post('/api/admin/support/reply', requireAdmin, (req, res) => {
-  const { uid, text } = req.body || {};
-  if (!uid || !text) return res.status(400).json({ ok: false, error: 'UID_AND_TEXT_REQUIRED' });
+  const { email, uid, text } = req.body || {};
+  const targetEmail = email || store.getUserByUid(uid)?.email;
+  if (!targetEmail || !text) return res.status(400).json({ ok: false, error: 'EMAIL_AND_TEXT_REQUIRED' });
 
-  let thread = supportThreads.get(uid);
-  if (!thread) {
-    thread = { uid, email: uid, messages: [] };
-    supportThreads.set(uid, thread);
+  const { msg, thread } = store.addAdminReply(targetEmail, text);
+  const targetUid = uid || thread.uid || store.getUserByEmail(targetEmail)?.uid;
+  if (targetUid) {
+    botManager.emitToUser(targetUid, 'support:message', msg);
   }
-  const msg = { id: `sup_${Date.now()}`, sender: 'admin', text: String(text).trim(), ts: Date.now() };
-  thread.messages.push(msg);
-  if (thread.messages.length > 100) thread.messages.shift();
-
-  // Push real-time reply to the user's app via WebSocket
-  botManager.emitToUser(uid, 'support:message', msg);
   res.json({ ok: true, message: msg });
 });
 
@@ -204,6 +363,15 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
     const { email, password, deviceId, otpCode } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ ok: false, error: 'EMAIL_AND_PASSWORD_REQUIRED' });
+    }
+
+    const cleanEmail = store.normEmail(email);
+    if (dynamicConfig.bannedEmails.has(cleanEmail) || store.getUserByEmail(cleanEmail)?.banned) {
+      return res.status(403).json({
+        ok: false,
+        error: 'APP_BANNED',
+        caseId: `#ZT-${cleanEmail.slice(0, 5).toUpperCase()}`
+      });
     }
 
     const authData = await broker.signInWithEmail(String(email).trim(), String(password));
@@ -256,6 +424,7 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
       deviceId
     });
 
+    store.upsertUser({ email: authData.email, uid: authData.uid, deviceId });
     await botManager.syncUserFromD1(authData.uid);
 
     const appToken = jwt.sign(
@@ -276,6 +445,7 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
     return res.json({
       ok: true,
       token: appToken,
+      license: store.getLicenseInfo(authData.email),
       user: {
         uid: authData.uid,
         email: authData.email,
@@ -324,6 +494,10 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
     }
 
     const mode = accountType === 'demo' ? 'demo' : 'live';
+
+    if (mode === 'live' && !store.isLicenseValid(req.user.email)) {
+      return res.status(403).json({ ok: false, error: 'LICENSE_REQUIRED' });
+    }
 
     // Pre-check balance before starting bot
     if (mode === 'demo') {
@@ -407,6 +581,7 @@ app.get('/api/bot/status', rateLimit(60), checkAppHeader, requireAuth, async (re
       ok: true,
       liveBalance,
       demoBalance: botManager.getDemoBalance(req.user.uid),
+      license: store.getLicenseInfo(req.user.email),
       bot: botManager.getBotStatus(req.user.uid)
     });
   } catch (err) {
