@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZERO TRADE — Admin & Live Support</title>
+  <style>
+    * { box-sizing: border-box; font-family: Inter, system-ui, sans-serif; }
+    body { margin: 0; background: #0b100e; color: #f8fafc; min-height: 100vh; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; background: #141b18; border-bottom: 1px solid #25322c; }
+    .brand { font-weight: 900; font-size: 18px; color: #4ade80; letter-spacing: 0.5px; }
+    .container { max-width: 1100px; margin: 20px auto; padding: 0 16px; }
+    .card { background: #141b18; border: 1px solid #25322c; border-radius: 16px; padding: 18px; margin-bottom: 16px; }
+    input, button, select { font-size: 14px; border-radius: 10px; padding: 10px 14px; border: 1px solid #25322c; outline: none; }
+    input, select { background: #0e1511; color: #f8fafc; width: 100%; }
+    button { background: #4ade80; color: #052e16; font-weight: 800; cursor: pointer; border: none; }
+    button.sec { background: #1b2420; color: #f8fafc; border: 1px solid #25322c; }
+    button.danger { background: #ef4444; color: #fff; }
+    .grid { display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .thread { padding: 12px; border-radius: 12px; border: 1px solid #25322c; background: #0e1511; margin-bottom: 8px; cursor: pointer; }
+    .thread.active { border-color: #4ade80; background: #112920; }
+    .chat-box { height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #0e1511; border-radius: 12px; border: 1px solid #25322c; margin-bottom: 12px; }
+    .msg { max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 13px; line-height: 1.4; }
+    .msg.user { align-self: flex-start; background: #1b2420; border: 1px solid #25322c; }
+    .msg.admin { align-self: flex-end; background: #006c49; color: #fff; }
+    .meta { font-size: 10px; opacity: 0.7; margin-top: 4px; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .pill { font-size: 11px; padding: 3px 8px; border-radius: 99px; background: #112920; color: #4ade80; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">ZERO TRADE • ADMIN PANEL</div>
+    <div class="pill" id="connPill">Disconnected</div>
+  </div>
+
+  <div class="container" id="loginBox">
+    <div class="card" style="max-width: 420px; margin: 60px auto;">
+      <h2 style="margin-top:0">Admin Access</h2>
+      <p style="color:#94a3b8;font-size:13px">Enter your Admin Secret Key to manage Live Support & App Controls.</p>
+      <input type="password" id="adminKeyInput" placeholder="Admin Secret Key (default: zero_admin_2026)" />
+      <div style="height:12px"></div>
+      <button onclick="loginAdmin()" style="width:100%">Unlock Admin Panel</button>
+    </div>
+  </div>
+
+  <div class="container" id="panelBox" style="display:none;">
+    <div class="grid">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+          <strong>Support Threads</strong>
+          <button class="sec" onclick="loadThreads()" style="padding:6px 10px;font-size:12px;">Refresh</button>
+        </div>
+        <div id="threadList">No active support chats yet.</div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+          <strong id="activeUserLabel">Select a user thread</strong>
+          <span class="pill" id="activeUidPill"></span>
+        </div>
+        <div class="chat-box" id="chatBox"></div>
+        <div class="row">
+          <input type="text" id="replyInput" placeholder="Type reply to user..." onkeydown="if(event.key==='Enter')sendReply()" />
+          <button onclick="sendReply()" style="white-space:nowrap;">Send Reply</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">App Control (Live Push)</h3>
+      <div class="row" style="flex-wrap:wrap;">
+        <div style="flex:1;min-width:160px;">
+          <label style="font-size:12px;color:#94a3b8">Latest Version Code</label>
+          <input type="number" id="cfgVerCode" />
+        </div>
+        <div style="flex:1;min-width:160px;">
+          <label style="font-size:12px;color:#94a3b8">Version Name</label>
+          <input type="text" id="cfgVerName" />
+        </div>
+        <div style="flex:1;min-width:160px;">
+          <label style="font-size:12px;color:#94a3b8">Maintenance Mode</label>
+          <select id="cfgMaint">
+            <option value="false">OFF (Live)</option>
+            <option value="true">ON (Maintenance)</option>
+          </select>
+        </div>
+        <div style="flex:1;min-width:180px;">
+          <label style="font-size:12px;color:#94a3b8">Ban / Unban UID</label>
+          <input type="text" id="banUidInput" placeholder="User UID" />
+        </div>
+      </div>
+      <div style="height:12px"></div>
+      <div class="row">
+        <button onclick="saveConfig()">Save & Broadcast Config</button>
+        <button class="danger" onclick="toggleBan(true)">Ban UID</button>
+        <button class="sec" onclick="toggleBan(false)">Unban UID</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let adminKey = localStorage.getItem('zt_admin_key') || '';
+    let selectedUid = null;
+    if (adminKey) {
+      document.getElementById('adminKeyInput').value = adminKey;
+      loginAdmin();
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey, ...(opts.headers || {}) }
+      });
+      return res.json();
+    }
+
+    async function loginAdmin() {
+      adminKey = document.getElementById('adminKeyInput').value.trim();
+      const data = await api('/api/admin/support/threads');
+      if (!data.ok) return alert('Invalid Admin Key');
+      localStorage.setItem('zt_admin_key', adminKey);
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('panelBox').style.display = 'block';
+      document.getElementById('connPill').textContent = 'Connected';
+      renderThreads(data.threads || []);
+      loadConfig();
+      setInterval(() => { loadThreads(); if (selectedUid) loadMessages(selectedUid); }, 4000);
+    }
+
+    async function loadThreads() {
+      const data = await api('/api/admin/support/threads');
+      if (data.ok) renderThreads(data.threads || []);
+    }
+
+    function renderThreads(threads) {
+      const el = document.getElementById('threadList');
+      if (!threads.length) { el.innerHTML = '<div style="color:#64748b;font-size:13px">No support chats yet.</div>'; return; }
+      el.innerHTML = threads.map(t => `
+        <div class="thread ${selectedUid === t.uid ? 'active' : ''}" onclick="selectUser('${t.uid}','${t.email}')">
+          <div style="font-weight:700;font-size:13px">${t.email}</div>
+          <div style="color:#94a3b8;font-size:12px;margin-top:3px">${t.lastMessage || ''}</div>
+        </div>
+      `).join('');
+    }
+
+    async function selectUser(uid, email) {
+      selectedUid = uid;
+      document.getElementById('activeUserLabel').textContent = email;
+      document.getElementById('activeUidPill').textContent = uid.slice(0, 10);
+      loadMessages(uid);
+      loadThreads();
+    }
+
+    async function loadMessages(uid) {
+      const data = await api('/api/admin/support/messages/' + encodeURIComponent(uid));
+      if (!data.ok) return;
+      const box = document.getElementById('chatBox');
+      box.innerHTML = (data.messages || []).map(m => `
+        <div class="msg ${m.sender === 'admin' ? 'admin' : 'user'}">
+          <div>${m.text}</div>
+          <div class="meta">${m.sender === 'admin' ? 'Admin' : 'User'} • ${new Date(m.ts).toLocaleTimeString()}</div>
+        </div>
+      `).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function sendReply() {
+      if (!selectedUid) return alert('Select a user first');
+      const input = document.getElementById('replyInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      await api('/api/admin/support/reply', {
+        method: 'POST',
+        body: JSON.stringify({ uid: selectedUid, text })
+      });
+      loadMessages(selectedUid);
+    }
+
+    async function loadConfig() {
+      const data = await api('/api/app/config', { headers: { 'x-app-client': 'loss_trade_app' } });
+      if (data.ok) {
+        document.getElementById('cfgVerCode').value = data.latestVersionCode;
+        document.getElementById('cfgVerName').value = data.latestVersionName;
+        document.getElementById('cfgMaint').value = String(data.maintenance);
+      }
+    }
+
+    async function saveConfig() {
+      const res = await api('/api/admin/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          latestVersionCode: Number(document.getElementById('cfgVerCode').value),
+          latestVersionName: document.getElementById('cfgVerName').value.trim(),
+          maintenance: document.getElementById('cfgMaint').value === 'true'
+        })
+      });
+      alert(res.ok ? 'Config updated & pushed live!' : 'Failed');
+    }
+
+    async function toggleBan(ban) {
+      const uid = document.getElementById('banUidInput').value.trim();
+      if (!uid) return alert('Enter a User UID');
+      const res = await api('/api/admin/config', {
+        method: 'POST',
+        body: JSON.stringify(ban ? { banUid: uid } : { unbanUid: uid })
+      });
+      alert(res.ok ? (ban ? 'User Banned' : 'User Unbanned') : 'Failed');
+    }
+  </script>
+</body>
+</html>
