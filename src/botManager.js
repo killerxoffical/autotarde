@@ -443,9 +443,6 @@ class BotManager {
       }
       bot.lastSignal = signal;
 
-      this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
-      this.emitToUser(bot.uid, 'bot:signal', signal);
-
       this.enqueueTrade(bot, signal);
       this.scheduleNextCycle(bot);
     } catch (err) {
@@ -476,6 +473,13 @@ class BotManager {
 
       try {
         if (bot.accountType === 'demo') {
+          const msIntoCandle = Date.now() % 60000;
+          if (msIntoCandle > 50000) {
+            await new Promise((r) => setTimeout(r, (60000 - msIntoCandle) + 600));
+          }
+          this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
+          this.emitToUser(bot.uid, 'bot:signal', signal);
+
           const bal = this.getDemoBalance(bot.uid);
           if (bal < tradeAmount) {
             if (bot.currentMtgStep > 0) {
@@ -556,6 +560,9 @@ class BotManager {
           if (msIntoCandle > 50000) {
             await new Promise((r) => setTimeout(r, (60000 - msIntoCandle) + 600));
           }
+
+          this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
+          this.emitToUser(bot.uid, 'bot:signal', signal);
 
           const result = await broker.placeUserTrade({
             uid: bot.uid,
