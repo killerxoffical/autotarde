@@ -24,18 +24,15 @@ async function sendWelcome(chatId, firstName = '') {
   const greeting = firstName ? `Hello ${firstName},` : 'Hello,';
   const text =
     `${greeting}\n\n` +
-    `🚀 *Welcome to ZERO TRADE!*\n\n` +
+    `🚀 <b>Welcome to ZERO TRADE!</b>\n\n` +
     `Your automated trading companion with real-time market signals, smart risk management, and instant execution.\n\n` +
     `Tap the button below to download the official Android APK:`;
 
   await callTg('sendMessage', {
     chat_id: chatId,
     text,
-    parse_mode: 'Markdown',
+    parse_mode: 'HTML',
     reply_markup: {
-      inline_keyboard: [
-        [{ text: '📲 Download APK', callback_data: 'download_apk' }]
-      ],
       keyboard: [
         [{ text: '📲 Download APK' }]
       ],
@@ -47,33 +44,53 @@ async function sendWelcome(chatId, firstName = '') {
 async function sendApkFile(chatId) {
   const ver = getLatestVersionName();
   const caption =
-    `✅ *ZERO TRADE v${ver} (Official APK)*\n\n` +
+    `✅ <b>ZERO TRADE v${ver} (Official APK)</b>\n\n` +
     `• Tap the APK file above to install\n` +
     `• Allow "Install from Unknown Sources" if prompted\n` +
     `• Open the app and sign in with your broker email`;
 
+  await callTg('sendMessage', {
+    chat_id: chatId,
+    text: `⏳ Preparing ZERO TRADE v${ver} APK...`
+  }).catch(() => {});
+
+  // 1. Try direct URL sendDocument (fast, zero Render upload overhead for <20MB)
+  try {
+    await callTg('sendChatAction', { chat_id: chatId, action: 'upload_document' });
+    const res = await callTg('sendDocument', {
+      chat_id: chatId,
+      document: 'https://autotarde.onrender.com/download/app-release.apk',
+      caption,
+      parse_mode: 'HTML'
+    });
+    if (res && res.ok) return;
+  } catch (err) {
+    console.warn('[TelegramBot] URL sendDocument failed:', err.response?.data?.description || err.message);
+  }
+
+  // 2. Fallback: upload local APK buffer directly via multipart FormData
   if (fs.existsSync(APK_PATH)) {
     try {
-      await callTg('sendChatAction', { chat_id: chatId, action: 'upload_document' });
       const fileBuf = fs.readFileSync(APK_PATH);
       const form = new FormData();
       form.append('chat_id', String(chatId));
       form.append('caption', caption);
-      form.append('parse_mode', 'Markdown');
+      form.append('parse_mode', 'HTML');
       form.append('document', new Blob([fileBuf], { type: 'application/vnd.android.package-archive' }), `ZERO-TRADE-v${ver}.apk`);
 
       const resp = await fetch(`${TG_API}/sendDocument`, { method: 'POST', body: form });
       const json = await resp.json();
       if (json && json.ok) return;
     } catch (err) {
-      console.warn('[TelegramBot] Upload APK failed, falling back to link:', err.message);
+      console.warn('[TelegramBot] Buffer upload failed:', err.message);
     }
   }
 
+  // 3. Final fallback: direct download link button
   await callTg('sendMessage', {
     chat_id: chatId,
-    text: `📲 *Download ZERO TRADE v${ver} APK*\n\nTap the button below to download directly:`,
-    parse_mode: 'Markdown',
+    text: `📲 <b>Download ZERO TRADE v${ver} APK</b>\n\nTap the button below to download:`,
+    parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: [
         [{ text: `⬇️ Download ZERO TRADE v${ver}`, url: 'https://autotarde.onrender.com/download/app-release.apk' }]
