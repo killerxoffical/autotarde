@@ -215,9 +215,11 @@ class BotManager {
     const intervalMs = bot.durationMinutes * 60000;
     const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
     const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
+    const isRandomFreq = (store.globalBotControl.tradeFrequency || 'random') === 'random';
+    const extraCandles = isRandomFreq ? Math.floor(Math.random() * 3) * intervalMs : 0;
     const delayMs = customDelayMs !== null
       ? customDelayMs
-      : Math.max(5000, intervalMs - (Date.now() % 60000) + randSecMs);
+      : Math.max(5000, intervalMs - (Date.now() % 60000) + randSecMs + extraCandles);
 
     bot.nextRunAt = Date.now() + delayMs;
     bot.timer = setTimeout(() => this.runBotCycle(bot), delayMs);

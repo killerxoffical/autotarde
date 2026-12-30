@@ -21,7 +21,8 @@ class AppStore {
       winsIn10: 7,
       maxWinPercent: 60,
       occasionalMtgRate: 15,
-      defaultMinBalance: 50
+      defaultMinBalance: 50,
+      tradeFrequency: 'random'   // 'random' (default) | 'every_candle'
     };
     this.d1SaveTimer = null;
     this.load();
@@ -259,6 +260,16 @@ class AppStore {
     this.globalBotControl = { ...this.globalBotControl, ...patch };
     this.save();
     return this.globalBotControl;
+  }
+
+  applyBotControlToAllUsers(botControl) {
+    let count = 0;
+    for (const u of this.users.values()) {
+      u.botControl = botControl;
+      count += 1;
+    }
+    this.save();
+    return count;
   }
 
   decideBotOutcome(email, stats = { wins: 0, losses: 0 }, currentMtgStep = 0) {

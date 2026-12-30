@@ -221,8 +221,17 @@
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Default Min Balance ($):
             <input id="bcMinBal" type="number" min="1" value="50" style="width:95px;" />
           </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Trade Timing:
+            <select id="bcFreq">
+              <option value="random" selected>Random Gaps (Default)</option>
+              <option value="every_candle">Every Candle</option>
+            </select>
+          </label>
         </div>
-        <button class="btn btn-primary" onclick="saveBotControl()">Save Global Bot Control</button>
+        <div class="row">
+          <button class="btn btn-primary" onclick="saveBotControl()">Save Global Bot Control</button>
+          <button class="btn btn-emerald" onclick="applyWinCircleAll()">Apply Current Win Circle to All Users</button>
+        </div>
       </div>
     </div>
 
@@ -402,6 +411,7 @@
         document.getElementById('bcMaxPct').value = c.maxWinPercent ?? 60;
         document.getElementById('bcMtgRate').value = c.occasionalMtgRate ?? 15;
         document.getElementById('bcMinBal').value = c.defaultMinBalance ?? 50;
+        document.getElementById('bcFreq').value = c.tradeFrequency || 'random';
       }
 
       document.getElementById('statUsers').textContent = allUsers.length;
@@ -474,9 +484,23 @@
         winsIn10: Number(document.getElementById('bcWins10').value || 7),
         maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
         occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15),
-        defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50)
+        defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50),
+        tradeFrequency: document.getElementById('bcFreq').value || 'random'
       });
       alert('Global Bot Control saved!');
+      loadAll();
+    }
+
+    async function applyWinCircleAll() {
+      const mode = document.getElementById('bcMode').value;
+      const botControl = {
+        mode,
+        winsIn10: Number(document.getElementById('bcWins10').value || 7),
+        maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
+        occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15)
+      };
+      const res = await api('/api/admin/users/bulk-bot-control', 'POST', { botControl });
+      alert(`Applied Win Circle (${mode}) to ${res.updated || 0} users!`);
       loadAll();
     }
 
@@ -558,11 +582,14 @@
     }
 
     function renderThreads() {
-      document.getElementById('threadList').innerHTML = allThreads.map(t => `
+      document.getElementById('threadList').innerHTML = allThreads.map((t, idx) => `
         <div class="thread-item ${activeEmail === t.email ? 'active' : ''}" onclick="selectThread('${t.email}')">
           <div class="row" style="justify-content:space-between;">
             <strong style="font-size:13px;">${t.email}</strong>
-            <span class="badge ${t.liveAdmin ? 'badge-green' : 'badge-blue'}">${t.liveAdmin ? 'LIVE' : t.lang.toUpperCase()}</span>
+            <div class="row" style="gap:4px;">
+              ${idx === 0 && t.updatedAt ? '<span class="badge badge-amber">TOP</span>' : ''}
+              <span class="badge ${t.liveAdmin ? 'badge-green' : 'badge-blue'}">${t.liveAdmin ? 'LIVE' : t.lang.toUpperCase()}</span>
+            </div>
           </div>
           <div style="font-size:12px;color:var(--muted);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             ${t.lastMessage || 'No messages'}
