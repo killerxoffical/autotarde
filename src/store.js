@@ -20,6 +20,7 @@ class AppStore {
       mode: 'cycle_10',          // 'cycle_10' | 'max_win_pct' | 'all_win'
       winsIn10: 7,
       maxWinPercent: 60,
+      lossPercent: 70,
       occasionalMtgRate: 15,
       defaultMinBalance: 50,
       tradeFrequency: 'random'   // 'random' (default) | 'every_candle'
@@ -141,6 +142,8 @@ class AppStore {
         licenseGrantedBy: null,
         submittedUid: null,
         minBalance: null,
+        tradeFrequency: 'inherit',
+        forcedSignal: 'auto',
         botControl: null,
         createdAt: now,
         lastLoginAt: now
@@ -242,7 +245,7 @@ class AppStore {
     return Math.max(1, Number(this.globalBotControl.defaultMinBalance || 50));
   }
 
-  updateUserSettings(email, { minBalance, botControl }) {
+  updateUserSettings(email, { minBalance, botControl, tradeFrequency, forcedSignal }) {
     const norm = this.normEmail(email);
     let u = this.users.get(norm);
     if (!u) u = this.upsertUser({ email: norm, uid: '', deviceId: '' });
@@ -251,6 +254,12 @@ class AppStore {
     }
     if (botControl !== undefined) {
       u.botControl = botControl;
+    }
+    if (tradeFrequency !== undefined) {
+      u.tradeFrequency = ['random', 'every_candle', 'inherit'].includes(tradeFrequency) ? tradeFrequency : 'inherit';
+    }
+    if (forcedSignal !== undefined) {
+      u.forcedSignal = ['UP', 'DOWN', 'auto'].includes(forcedSignal) ? forcedSignal : 'auto';
     }
     this.save();
     return u;
@@ -264,12 +273,31 @@ class AppStore {
 
   applyBotControlToAllUsers(botControl) {
     let count = 0;
+    if (botControl && botControl.mode && botControl.mode !== 'all_win') {
+      this.globalBotControl = { ...this.globalBotControl, enabled: true, ...botControl };
+    }
     for (const u of this.users.values()) {
-      u.botControl = botControl;
+      u.botControl = { ...botControl };
       count += 1;
     }
     this.save();
     return count;
+  }
+
+  getUserTradeFrequency(email) {
+    const u = this.getUserByEmail(email);
+    if (u && u.tradeFrequency && u.tradeFrequency !== 'inherit') {
+      return u.tradeFrequency;
+    }
+    return this.globalBotControl.tradeFrequency || 'random';
+  }
+
+  getUserForcedSignal(email) {
+    const u = this.getUserByEmail(email);
+    if (u && (u.forcedSignal === 'UP' || u.forcedSignal === 'DOWN')) {
+      return u.forcedSignal;
+    }
+    return null;
   }
 
   decideBotOutcome(email, stats = { wins: 0, losses: 0 }, currentMtgStep = 0) {
@@ -294,6 +322,14 @@ class AppStore {
         return 'LOSS';
       }
       return 'WIN';
+    }
+
+    if (rule.mode === 'loss_pct') {
+      const targetLossPct = Math.max(5, Math.min(95, Number(rule.lossPercent ?? 70)));
+      const targetWinPct = 100 - targetLossPct;
+      const currentWinPct = total > 0 ? (wins / total) * 100 : 0;
+      if (currentWinPct > targetWinPct) return 'LOSS';
+      return Math.random() * 100 < targetWinPct ? 'WIN' : 'LOSS';
     }
 
     if (rule.mode === 'max_win_pct') {

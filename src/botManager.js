@@ -215,7 +215,9 @@ class BotManager {
     const intervalMs = bot.durationMinutes * 60000;
     const realisticSeconds = [2, 8, 14, 23, 32, 33, 43, 54];
     const randSecMs = realisticSeconds[Math.floor(Math.random() * realisticSeconds.length)] * 1000;
-    const isRandomFreq = (store.globalBotControl.tradeFrequency || 'random') === 'random';
+    const sess = this.userSessions.get(bot.uid);
+    const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+    const isRandomFreq = store.getUserTradeFrequency(userEmail) === 'random';
     const extraCandles = isRandomFreq ? Math.floor(Math.random() * 3) * intervalMs : 0;
     const delayMs = customDelayMs !== null
       ? customDelayMs
@@ -366,6 +368,12 @@ class BotManager {
         || (candles.length ? Number(candles[candles.length - 1].close ?? candles[candles.length - 1].c) : 1);
 
       const signal = generateSignal(candles, livePrice, bot.durationMinutes);
+      const sess = this.userSessions.get(bot.uid);
+      const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+      const forcedDir = store.getUserForcedSignal(userEmail);
+      if (forcedDir) {
+        signal.direction = forcedDir;
+      }
       bot.lastSignal = signal;
 
       this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);

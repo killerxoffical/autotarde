@@ -205,15 +205,19 @@
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Rule Mode:
             <select id="bcMode">
               <option value="cycle_10">10-Trade Circle</option>
+              <option value="loss_pct">Target Loss % (e.g. 70%)</option>
               <option value="max_win_pct">Max Win % Cap</option>
               <option value="all_win">All Win (Natural MTG)</option>
             </select>
           </label>
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Wins / 10 Trades:
-            <input id="bcWins10" type="number" min="1" max="9" value="7" style="width:80px;" />
+            <input id="bcWins10" type="number" min="1" max="9" value="7" style="width:75px;" />
+          </label>
+          <label style="font-size:12px;font-weight:700;color:var(--muted);">Loss %:
+            <input id="bcLossPct" type="number" min="5" max="95" value="70" style="width:75px;" />
           </label>
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Max Win %:
-            <input id="bcMaxPct" type="number" min="10" max="95" value="60" style="width:85px;" />
+            <input id="bcMaxPct" type="number" min="10" max="95" value="60" style="width:80px;" />
           </label>
           <label style="font-size:12px;font-weight:700;color:var(--muted);">Natural MTG %:
             <input id="bcMtgRate" type="number" min="0" max="50" value="15" style="width:85px;" />
@@ -408,6 +412,7 @@
         document.getElementById('bcEnabled').value = String(Boolean(c.enabled));
         document.getElementById('bcMode').value = c.mode || 'cycle_10';
         document.getElementById('bcWins10').value = c.winsIn10 ?? 7;
+        document.getElementById('bcLossPct').value = c.lossPercent ?? 70;
         document.getElementById('bcMaxPct').value = c.maxWinPercent ?? 60;
         document.getElementById('bcMtgRate').value = c.occasionalMtgRate ?? 15;
         document.getElementById('bcMinBal').value = c.defaultMinBalance ?? 50;
@@ -435,21 +440,25 @@
       );
       document.getElementById('usersBody').innerHTML = rows.map(u => {
         const ruleLabel = u.botControl && u.botControl.mode && u.botControl.mode !== 'inherit'
-          ? (u.botControl.mode === 'cycle_10' ? `${u.botControl.winsIn10}/10` : (u.botControl.mode === 'max_win_pct' ? `Max ${u.botControl.maxWinPercent}%` : 'All Win'))
+          ? (u.botControl.mode === 'cycle_10' ? `${u.botControl.winsIn10}/10` : (u.botControl.mode === 'loss_pct' ? `${u.botControl.lossPercent}% Loss` : (u.botControl.mode === 'max_win_pct' ? `Max ${u.botControl.maxWinPercent}%` : 'All Win')))
           : 'Global';
+        const freqLabel = u.tradeFrequency && u.tradeFrequency !== 'inherit' ? u.tradeFrequency : 'Default';
+        const sigLabel = u.forcedSignal && u.forcedSignal !== 'auto' ? u.forcedSignal : 'Auto';
         return `
         <tr>
           <td><strong>${u.email}</strong>${u.banned ? ' <span class="badge badge-red">BANNED</span>' : ''}</td>
           <td><code>${u.uid || '—'}</code>${u.submittedUid ? ` <span class="badge badge-blue">UID:${u.submittedUid}</span>` : ''}</td>
           <td><strong>$${u.minBalance ?? 50}</strong></td>
-          <td><span class="badge badge-blue">${ruleLabel}</span></td>
+          <td><span class="badge badge-blue">${ruleLabel}</span> <span class="badge badge-amber">${freqLabel}</span> <span class="badge badge-green">Sig:${sigLabel}</span></td>
           <td>${u.licenseActive ? '<span class="badge badge-green">ACTIVE</span>' : '<span class="badge badge-amber">LOCKED</span>'}</td>
           <td>${u.licenseActive ? fmtExpiry(u.licenseExpiresAt) : '—'}</td>
           <td class="row">
             <button class="btn btn-emerald btn-sm" onclick="grantUser('${u.email}')">Unlock</button>
             ${u.licenseActive ? `<button class="btn btn-warn btn-sm" onclick="revokeUser('${u.email}')">Turn Off</button>` : ''}
             <button class="btn btn-ghost btn-sm" onclick="setUserMinBal('${u.email}', ${u.minBalance ?? 50})">Min $</button>
-            <button class="btn btn-ghost btn-sm" onclick="setUserBotRule('${u.email}')">Win Rule</button>
+            <button class="btn btn-ghost btn-sm" onclick="setUserBotRule('${u.email}')">Win/Loss</button>
+            <button class="btn btn-ghost btn-sm" onclick="setUserTiming('${u.email}')">Timing</button>
+            <button class="btn btn-ghost btn-sm" onclick="setUserSignal('${u.email}')">Signal</button>
             <button class="btn btn-danger btn-sm" onclick="toggleBan('${u.email}', ${!u.banned})">${u.banned ? 'Unban' : 'Ban'}</button>
           </td>
         </tr>
@@ -464,12 +473,28 @@
       loadAll();
     }
 
+    async function setUserTiming(email) {
+      const val = prompt(`Trade timing for ${email}:\nType: inherit / random / every_candle`, 'random');
+      if (!val) return;
+      await api('/api/admin/users/settings', 'POST', { email, tradeFrequency: val.trim() });
+      loadAll();
+    }
+
+    async function setUserSignal(email) {
+      const val = prompt(`Signal override for ${email}:\nType: auto / UP / DOWN`, 'auto');
+      if (!val) return;
+      await api('/api/admin/users/settings', 'POST', { email, forcedSignal: val.trim() });
+      loadAll();
+    }
+
     async function setUserBotRule(email) {
-      const mode = prompt(`Win/Loss rule for ${email}:\nType: inherit / all_win / cycle_10 / max_win_pct`, 'cycle_10');
+      const mode = prompt(`Win/Loss rule for ${email}:\nType: inherit / all_win / cycle_10 / loss_pct / max_win_pct`, 'loss_pct');
       if (!mode) return;
       const botControl = { mode: mode.trim() };
       if (botControl.mode === 'cycle_10') {
         botControl.winsIn10 = Number(prompt('How many WINS per 10 trades (1-9)?', '7') || 7);
+      } else if (botControl.mode === 'loss_pct') {
+        botControl.lossPercent = Number(prompt('Target LOSS % (e.g. 70 for 70% loss)?', '70') || 70);
       } else if (botControl.mode === 'max_win_pct') {
         botControl.maxWinPercent = Number(prompt('Max Win % cap (10-95)?', '60') || 60);
       }
@@ -482,6 +507,7 @@
         enabled: document.getElementById('bcEnabled').value === 'true',
         mode: document.getElementById('bcMode').value,
         winsIn10: Number(document.getElementById('bcWins10').value || 7),
+        lossPercent: Number(document.getElementById('bcLossPct').value || 70),
         maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
         occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15),
         defaultMinBalance: Number(document.getElementById('bcMinBal').value || 50),
@@ -496,11 +522,12 @@
       const botControl = {
         mode,
         winsIn10: Number(document.getElementById('bcWins10').value || 7),
+        lossPercent: Number(document.getElementById('bcLossPct').value || 70),
         maxWinPercent: Number(document.getElementById('bcMaxPct').value || 60),
         occasionalMtgRate: Number(document.getElementById('bcMtgRate').value || 15)
       };
       const res = await api('/api/admin/users/bulk-bot-control', 'POST', { botControl });
-      alert(`Applied Win Circle (${mode}) to ${res.updated || 0} users!`);
+      alert(`Applied (${mode}) to ${res.updated || 0} users!`);
       loadAll();
     }
 
