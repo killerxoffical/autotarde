@@ -7,7 +7,7 @@ const config = require('./config');
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
-const REFERRAL_URL = 'https://ictexus.iceiy.com/?ref=00000013';
+const REFERRAL_URL = 'https://ictexus.iceiy.com/?ref=78629664';
 
 class AppStore {
   constructor() {
@@ -559,8 +559,28 @@ class AppStore {
       thread.liveAdmin = false;
       thread.awaitingUid = false;
       botReplyText = activeLang === 'bn'
-        ? `লাইসেন্স পেতে নিচের অফিসিয়াল লিংক থেকে একাউন্ট তৈরি করুন:\n${REFERRAL_URL}\n\nএই লিংকে একাউন্ট করে কমপক্ষে $50 ডিপোজিট করলে লাইসেন্স আনলক হবে। ডিপোজিট হয়ে গেলে "আমি ডিপোজিট করেছি" লিখুন অথবা বাটনে চাপ দিন।`
-        : `To get your Real Trading License, create an account using our official link:\n${REFERRAL_URL}\n\nDeposit at least $50 into that account. Once completed, tap "I have deposited" or reply "done".`;
+        ? `🔑 রিয়েল ট্রেডিং লাইসেন্স ও প্যাকেজসমূহ:\n\n` +
+          `📌 ফ্রি লাইসেন্স (আমাদের লিংকে একাউন্ট করে ডিপোজিট):\n` +
+          `লিংক: ${REFERRAL_URL}\n` +
+          `• মিনিমাম $50 ডিপোজিট ➔ ১ ঘণ্টার ফ্রি কী (1h Free Key)\n` +
+          `• $100 ডিপোজিট ➔ ৩০ দিনের কী (30 Days Key)\n\n` +
+          `💎 অথবা সরাসরি কী কিনুন (Buy Key):\n` +
+          `• 7 Days Package — $20\n` +
+          `• 30 Days Package — $55\n` +
+          `• Premium 99% Sureshot Package — $120 (লস হলে ফুল অ্যামাউন্ট রিফান্ড গ্যারান্টি!)\n\n` +
+          `🤖 অফিশিয়াল টেলিগ্রাম বট: @zerotradeofc_bot\n` +
+          `ডিপোজিট বা পেমেন্ট হয়ে গেলে "আমি ডিপোজিট করেছি" বাটনে চাপ দিন অথবা অ্যাডমিনের সাথে কথা বলতে "লাইভ চ্যাট (Admin)" সিলেক্ট করুন।`
+        : `🔑 Real Trading License & Packages:\n\n` +
+          `📌 Free License (Register via our link & deposit):\n` +
+          `Link: ${REFERRAL_URL}\n` +
+          `• Minimum $50 Deposit ➔ 1 Hour Free Key\n` +
+          `• $100 Deposit ➔ 30 Days Key\n\n` +
+          `💎 Or Buy a License Key directly:\n` +
+          `• 7 Days Package — $20\n` +
+          `• 30 Days Package — $55\n` +
+          `• Premium 99% Sureshot Package — $120 (Full loss amount refund guarantee!)\n\n` +
+          `🤖 Official Telegram Bot: @zerotradeofc_bot\n` +
+          `Once deposited or ready to buy, tap "I have deposited" or select "Live Chat (Admin)".`;
     } else if (action === 'q_deposited' || lower.includes('ami korchi') || lower.includes('করেছি') || lower.includes('deposited') || lower === 'done') {
       thread.liveAdmin = false;
       thread.awaitingUid = true;
