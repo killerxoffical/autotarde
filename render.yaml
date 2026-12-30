@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: autotarde-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: TOKEN_ENC_KEY
+        generateValue: true
+      - key: BROKER_FIREBASE_API_KEY
+        value: AIzaSyBUTMFblYIVovOe4F25XCFneJNTlVcoWCA
+      - key: BROKER_FIREBASE_DB_URL
+        value: https://ictex-trade-default-rtdb.firebaseio.com
+      - key: BROKER_SERVER_URL
+        value: https://ic-backend-l5sm.onrender.com
+      - key: BROKER_WS_URL
+        value: wss://ic-backend-l5sm.onrender.com

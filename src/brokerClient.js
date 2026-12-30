@@ -1,0 +1,184 @@
+const axios = require('axios');
+const crypto = require('crypto');
+const config = require('./config');
+
+// Simple in-memory caches to avoid putting load on the main broker
+let marketsCache = { data: [], fetchedAt: 0 };
+const historyCache = new Map(); // marketId -> { candles, fetchedAt }
+
+function encryptText(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', config.ENC_KEY, iv);
+  const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptText(payload) {
+  const [ivHex, tagHex, encHex] = String(payload).split(':');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', config.ENC_KEY, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(encHex, 'hex')), decipher.final()]).toString('utf8');
+}
+
+async function signInWithEmail(email, password) {
+  const url = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${config.BROKER_FIREBASE_API_KEY}`;
+  const { data } = await axios.post(
+    url,
+    { email, password, returnSecureToken: true },
+    { timeout: 12000 }
+  );
+  return {
+    uid: data.localId,
+    email: data.email,
+    idToken: data.idToken,
+    refreshToken: data.refreshToken,
+    expiresAt: Date.now() + (parseInt(data.expiresIn || '3600', 10) * 1000)
+  };
+}
+
+async function refreshIdToken(refreshToken) {
+  const url = `https://securetoken.googleapis.com/v1/token?key=${config.BROKER_FIREBASE_API_KEY}`;
+  const params = new URLSearchParams();
+  params.append('grant_type', 'refresh_token');
+  params.append('refresh_token', refreshToken);
+
+  const { data } = await axios.post(url, params.toString(), {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    timeout: 12000
+  });
+  return {
+    uid: data.user_id,
+    idToken: data.id_token,
+    refreshToken: data.refresh_token,
+    expiresAt: Date.now() + (parseInt(data.expires_in || '3600', 10) * 1000)
+  };
+}
+
+async function getUserProfile(uid, idToken) {
+  const url = `${config.BROKER_FIREBASE_DB_URL}/users/${encodeURIComponent(uid)}.json?auth=${encodeURIComponent(idToken)}`;
+  const { data } = await axios.get(url, { timeout: 10000 });
+  return data || {};
+}
+
+async function getActiveMarkets(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && marketsCache.data.length > 0 && now - marketsCache.fetchedAt < 60000) {
+    return marketsCache.data;
+  }
+  const url = `${config.BROKER_FIREBASE_DB_URL}/admin/markets.json`;
+  const { data } = await axios.get(url, { timeout: 10000 });
+  if (!data || typeof data !== 'object') return marketsCache.data;
+
+  const list = Object.entries(data)
+    .map(([id, m]) => ({
+      id,
+      name: m.name || id,
+      category: m.category || 'forex',
+      payout: Number(m.payout || 85),
+      status: m.status || 'active',
+      type: m.type || 'otc'
+    }))
+    .filter((m) => m.status === 'active');
+
+  marketsCache = { data: list, fetchedAt: now };
+  return list;
+}
+
+async function getMarketHistory(marketId) {
+  const now = Date.now();
+  const cached = historyCache.get(marketId);
+  if (cached && now - cached.fetchedAt < 15000) {
+    return cached.candles;
+  }
+  const url = `${config.BROKER_SERVER_URL}/api/history/${encodeURIComponent(marketId)}`;
+  const { data } = await axios.get(url, { timeout: 10000 });
+  const candles = Array.isArray(data) ? data : (Array.isArray(data?.candles) ? data.candles : []);
+  historyCache.set(marketId, { candles, fetchedAt: now });
+  return candles;
+}
+
+async function placeUserTrade({ uid, idToken, marketId, marketName, direction, amount, durationMinutes, openPrice, payoutRate }) {
+  const profile = await getUserProfile(uid, idToken);
+  if (!profile) {
+    throw new Error('USER_PROFILE_NOT_FOUND');
+  }
+  if (profile.banned || profile.isBanned || profile.blocked) {
+    throw new Error('USER_ACCOUNT_BLOCKED');
+  }
+
+  const realBal = Number(profile.realBalance ?? profile.balance ?? 0);
+  const bonusBal = Number(profile.bonusBalance ?? 0);
+  const totalAvailable = realBal + bonusBal;
+
+  if (totalAvailable < amount) {
+    throw new Error('INSUFFICIENT_BALANCE');
+  }
+
+  const realDeduction = Math.min(realBal, amount);
+  const bonusDeduction = Number((amount - realDeduction).toFixed(2));
+  const nextRealBalance = Number((realBal - realDeduction).toFixed(2));
+  const nextBonusBalance = Number((bonusBal - bonusDeduction).toFixed(2));
+
+  const now = Date.now();
+  const period = Math.floor(now / 60000) * 60000;
+  const entryTimestamp = period;
+  const expiryTimestamp = period + 60000 + (durationMinutes * 60000);
+  const betId = `at_${now}_${crypto.randomBytes(4).toString('hex')}`;
+
+  const betData = {
+    id: betId,
+    amount,
+    realAmount: realDeduction,
+    bonusAmount: bonusDeduction,
+    direction,
+    openPrice,
+    expiryTimestamp,
+    expiryType: 'time',
+    entryTimestamp,
+    payoutRate: payoutRate || 85,
+    market: marketName || marketId,
+    marketId,
+    resolveOnNextOpen: false,
+    source: 'autotarde'
+  };
+
+  const updates = {};
+  updates[`/users/${uid}/activeTrades/${betId}`] = betData;
+  updates[`/admin/markets/${marketId}/activeTrades/${betId}`] = {
+    amount,
+    direction,
+    openPrice,
+    uid,
+    timestamp: entryTimestamp,
+    expiryTimestamp
+  };
+  if (profile.realBalance !== undefined) {
+    updates[`/users/${uid}/realBalance`] = nextRealBalance;
+  } else {
+    updates[`/users/${uid}/balance`] = nextRealBalance;
+  }
+  if (bonusDeduction > 0) {
+    updates[`/users/${uid}/bonusBalance`] = nextBonusBalance;
+  }
+
+  const patchUrl = `${config.BROKER_FIREBASE_DB_URL}/.json?auth=${encodeURIComponent(idToken)}`;
+  await axios.patch(patchUrl, updates, { timeout: 10000 });
+
+  return {
+    betId,
+    betData,
+    remainingBalance: nextRealBalance + nextBonusBalance
+  };
+}
+
+module.exports = {
+  encryptText,
+  decryptText,
+  signInWithEmail,
+  refreshIdToken,
+  getUserProfile,
+  getActiveMarkets,
+  getMarketHistory,
+  placeUserTrade
+};
