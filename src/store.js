@@ -562,7 +562,8 @@ class AppStore {
         ? `🔑 রিয়েল ট্রেডিং লাইসেন্স ও প্যাকেজসমূহ:\n\n` +
           `📌 ফ্রি লাইসেন্স (আমাদের লিংকে একাউন্ট করে ডিপোজিট):\n` +
           `লিংক: ${REFERRAL_URL}\n` +
-          `• মিনিমাম $50 ডিপোজিট ➔ ১ ঘণ্টার ফ্রি কী (1h Free Key)\n` +
+          `• মিনিমাম $10 ডিপোজিট ➔ ৩০ মিনিটের ফ্রি কী (30 Min Free Key)\n` +
+          `• $50 ডিপোজিট ➔ ১ ঘণ্টার ফ্রি কী (1h Free Key)\n` +
           `• $100 ডিপোজিট ➔ ৩০ দিনের কী (30 Days Key)\n\n` +
           `💎 অথবা সরাসরি কী কিনুন (Buy Key):\n` +
           `• 7 Days Package — $20\n` +
@@ -573,7 +574,8 @@ class AppStore {
         : `🔑 Real Trading License & Packages:\n\n` +
           `📌 Free License (Register via our link & deposit):\n` +
           `Link: ${REFERRAL_URL}\n` +
-          `• Minimum $50 Deposit ➔ 1 Hour Free Key\n` +
+          `• Minimum $10 Deposit ➔ 30 Min Free Key\n` +
+          `• $50 Deposit ➔ 1 Hour Free Key\n` +
           `• $100 Deposit ➔ 30 Days Key\n\n` +
           `💎 Or Buy a License Key directly:\n` +
           `• 7 Days Package — $20\n` +
