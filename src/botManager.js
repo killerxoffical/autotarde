@@ -97,6 +97,20 @@ class BotManager {
     }
   }
 
+  restoreSessionFromToken(decoded) {
+    if (!decoded || !decoded.uid || !decoded.encRefresh) return;
+    if (!this.userSessions.has(decoded.uid)) {
+      this.userSessions.set(decoded.uid, {
+        uid: decoded.uid,
+        email: decoded.email || '',
+        idToken: '',
+        encryptedRefreshToken: decoded.encRefresh,
+        expiresAt: 0,
+        deviceId: decoded.deviceId || ''
+      });
+    }
+  }
+
   async ensureValidIdToken(uid) {
     const sess = this.userSessions.get(uid);
     if (!sess) throw new Error('SESSION_NOT_FOUND');
