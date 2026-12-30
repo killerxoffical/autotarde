@@ -71,6 +71,32 @@ app.get('/health', (_req, res) => {
 
 app.get('/ping', (_req, res) => res.send('pong'));
 
+// App-level config: Maintenance, In-App Update, and Future App-Ban check
+app.get('/api/app/config', rateLimit(60), checkAppHeader, (req, res) => {
+  const deviceId = String(req.query.deviceId || '').trim();
+  const uid = String(req.query.uid || '').trim();
+  const bannedDevices = String(process.env.BANNED_DEVICES || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const bannedUids = String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+  const isBanned = (deviceId && bannedDevices.includes(deviceId)) || (uid && bannedUids.includes(uid));
+
+  res.json({
+    ok: true,
+    isBanned,
+    banCaseId: isBanned ? `#LT-${(uid || deviceId).slice(0, 5).toUpperCase()}` : null,
+    maintenance: process.env.APP_MAINTENANCE === 'true',
+    maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
+    latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '2', 10),
+    latestVersionName: process.env.APP_LATEST_VERSION_NAME || '1.1.0',
+    apkUrl: process.env.APP_APK_URL || '',
+    forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
+    changelog: [
+      '3D Obsidian UI with crystal depth & animations',
+      'In-App APK updater & smart 2FA verification'
+    ]
+  });
+});
+
 // 1. Connect account via Email & Password (+ optional 2FA OTP) -> returns Per-User JWT + Real & Demo Balances
 app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) => {
   try {
@@ -82,11 +108,26 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
     const authData = await broker.signInWithEmail(String(email).trim(), String(password));
     const profile = await broker.getUserProfile(authData.uid, authData.idToken);
 
-    if (profile.banned || profile.isBanned || profile.blocked) {
-      return res.status(403).json({ ok: false, error: 'ACCOUNT_BLOCKED' });
+    const bannedDevices = String(process.env.BANNED_DEVICES || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const bannedUids = String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if ((deviceId && bannedDevices.includes(String(deviceId))) || bannedUids.includes(authData.uid)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'APP_BANNED',
+        caseId: `#LT-${authData.uid.slice(0, 5).toUpperCase()}`
+      });
     }
 
-    const needs2FA = Boolean((profile.otpLogin || profile.twoFactorEnabled) && profile.telegramChatId);
+    if (profile.banned || profile.isBanned || profile.blocked) {
+      return res.status(403).json({
+        ok: false,
+        error: 'ACCOUNT_BLOCKED',
+        caseId: `#LT-${authData.uid.slice(0, 5).toUpperCase()}`
+      });
+    }
+
+    // Trigger 2FA ONLY when otpLogin is explicitly enabled on the user's account
+    const needs2FA = Boolean(profile.otpLogin === true && profile.telegramChatId);
     if (needs2FA) {
       if (!otpCode) {
         await broker.triggerPendingOtp(
