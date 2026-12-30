@@ -580,7 +580,7 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
       marketName: matched ? matched.name : String(marketName || marketId).replace(/\s*\(OTC\)\s*$/i, ''),
       amount: tradeAmount,
       durationMinutes: Number(durationMinutes) || 1,
-      payoutRate: matched ? matched.payout : 85,
+      payoutRate: matched ? (matched.payoutRate || 1.85) : 1.85,
       accountType: mode,
       mtgSteps,
       mtgMultiplier

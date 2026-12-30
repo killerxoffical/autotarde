@@ -4,7 +4,23 @@ const config = require('./config');
 
 // Simple in-memory caches to avoid putting load on the main broker
 let marketsCache = { data: [], fetchedAt: 0 };
+let serverUrlCache = { url: config.BROKER_SERVER_URL, fetchedAt: 0 };
 const historyCache = new Map(); // marketId -> { candles, fetchedAt }
+
+async function getActiveServerUrl() {
+  const now = Date.now();
+  if (serverUrlCache.url && now - serverUrlCache.fetchedAt < 60000) {
+    return serverUrlCache.url;
+  }
+  try {
+    const { data } = await axios.get(`${config.BROKER_FIREBASE_DB_URL}/admin/settings/activeServerUrl.json`, { timeout: 6000 });
+    if (typeof data === 'string' && data.startsWith('http')) {
+      serverUrlCache = { url: data.replace(/\/+$/, ''), fetchedAt: now };
+      return serverUrlCache.url;
+    }
+  } catch (_) {}
+  return serverUrlCache.url || config.BROKER_SERVER_URL;
+}
 
 function encryptText(plain) {
   const iv = crypto.randomBytes(12);
@@ -115,14 +131,20 @@ async function getActiveMarkets(forceRefresh = false) {
   if (!data || typeof data !== 'object') return marketsCache.data;
 
   const list = Object.entries(data)
-    .map(([id, m]) => ({
-      id,
-      name: m.name || id,
-      category: m.category || 'forex',
-      payout: Number(m.payout || 85),
-      status: m.status || 'active',
-      type: m.type || 'otc'
-    }))
+    .map(([id, m]) => {
+      const rawPr = Number(m.payoutRate || 1.85);
+      const payoutRate = rawPr > 10 ? Number((1 + rawPr / 100).toFixed(2)) : (rawPr > 1 ? rawPr : 1.85);
+      const payoutPct = Math.round((payoutRate - 1) * 100);
+      return {
+        id,
+        name: m.name || id,
+        category: m.category || 'forex',
+        payout: payoutPct,
+        payoutRate,
+        status: m.status || 'active',
+        type: m.type || 'otc'
+      };
+    })
     .filter((m) => m.status === 'active');
 
   marketsCache = { data: list, fetchedAt: now };
@@ -132,10 +154,11 @@ async function getActiveMarkets(forceRefresh = false) {
 async function getMarketHistory(marketId) {
   const now = Date.now();
   const cached = historyCache.get(marketId);
-  if (cached && now - cached.fetchedAt < 15000) {
+  if (cached && now - cached.fetchedAt < 8000) {
     return cached.candles;
   }
-  const url = `${config.BROKER_SERVER_URL}/api/history/${encodeURIComponent(marketId)}`;
+  const baseUrl = await getActiveServerUrl();
+  const url = `${baseUrl}/api/history/${encodeURIComponent(marketId)}`;
   const { data } = await axios.get(url, { timeout: 10000 });
   const candles = Array.isArray(data) ? data : (Array.isArray(data?.candles) ? data.candles : []);
   historyCache.set(marketId, { candles, fetchedAt: now });
@@ -170,6 +193,10 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
   const expiryTimestamp = period + 60000 + (durationMinutes * 60000);
   const betId = `at_${now}_${crypto.randomBytes(4).toString('hex')}`;
 
+  const normalizedPayoutRate = Number(payoutRate) > 10
+    ? Number((1 + Number(payoutRate) / 100).toFixed(2))
+    : (Number(payoutRate) > 1 ? Number(payoutRate) : 1.85);
+
   const betData = {
     id: betId,
     amount,
@@ -180,7 +207,7 @@ async function placeUserTrade({ uid, idToken, marketId, marketName, direction, a
     expiryTimestamp,
     expiryType: 'time',
     entryTimestamp,
-    payoutRate: payoutRate || 85,
+    payoutRate: normalizedPayoutRate,
     market: marketName || marketId,
     marketId,
     resolveOnNextOpen: false,
@@ -226,6 +253,7 @@ module.exports = {
   triggerPendingOtp,
   verifyPendingOtp,
   getTradeResult,
+  getActiveServerUrl,
   getActiveMarkets,
   getMarketHistory,
   placeUserTrade

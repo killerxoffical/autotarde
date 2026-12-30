@@ -22,12 +22,14 @@ class BotManager {
     this.isProcessingQueue = false;
   }
 
-  startMarketFeed() {
+  async startMarketFeed() {
     if (this.brokerWs && (this.brokerWs.readyState === WebSocket.OPEN || this.brokerWs.readyState === WebSocket.CONNECTING)) {
       return;
     }
     try {
-      const ws = new WebSocket(config.BROKER_WS_URL);
+      const restUrl = await broker.getActiveServerUrl();
+      const wsUrl = restUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
+      const ws = new WebSocket(wsUrl);
       this.brokerWs = ws;
 
       ws.on('open', () => {
@@ -419,8 +421,14 @@ class BotManager {
       } catch (_) {
         candles = [];
       }
-      const livePrice = this.latestPrices.get(bot.marketId)
-        || (candles.length ? Number(candles[candles.length - 1].close ?? candles[candles.length - 1].c) : 1);
+      const lastCandle = candles.length ? candles[candles.length - 1] : null;
+      const candlePrice = lastCandle ? Number(lastCandle.close ?? lastCandle.c ?? 0) : 0;
+      const livePrice = this.latestPrices.get(bot.marketId) || candlePrice;
+      if (!Number.isFinite(livePrice) || livePrice <= 0) {
+        this.appendLog(bot, 'Waiting for live market price...');
+        this.scheduleNextCycle(bot, 5000);
+        return;
+      }
 
       const signal = generateSignal(candles, livePrice, bot.durationMinutes);
       const sess = this.userSessions.get(bot.uid);
@@ -428,6 +436,8 @@ class BotManager {
       const forcedDir = store.getUserForcedSignal(userEmail);
       if (forcedDir) {
         signal.direction = forcedDir;
+      } else if (store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep) === 'LOSS') {
+        signal.direction = signal.direction === 'UP' ? 'DOWN' : 'UP';
       }
       bot.lastSignal = signal;
 

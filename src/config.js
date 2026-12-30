@@ -12,8 +12,8 @@ module.exports = {
   ENC_KEY,
   BROKER_FIREBASE_API_KEY: process.env.BROKER_FIREBASE_API_KEY || 'AIzaSyBUTMFblYIVovOe4F25XCFneJNTlVcoWCA',
   BROKER_FIREBASE_DB_URL: (process.env.BROKER_FIREBASE_DB_URL || 'https://ictex-trade-default-rtdb.firebaseio.com').replace(/\/+$/, ''),
-  BROKER_SERVER_URL: (process.env.BROKER_SERVER_URL || 'https://ic-backend-l5sm.onrender.com').replace(/\/+$/, ''),
-  BROKER_WS_URL: process.env.BROKER_WS_URL || 'wss://ic-backend-l5sm.onrender.com',
+  BROKER_SERVER_URL: (process.env.BROKER_SERVER_URL || 'https://ic-backend-hscp.onrender.com').replace(/\/+$/, ''),
+  BROKER_WS_URL: process.env.BROKER_WS_URL || 'wss://ic-backend-hscp.onrender.com',
   APP_CLIENT_ID: process.env.APP_CLIENT_ID || '',
   D1_WORKER_URL: (process.env.D1_WORKER_URL || 'https://losstarde.ngmods503.workers.dev').replace(/\/+$/, ''),
   D1_SECRET_KEY: process.env.D1_SECRET_KEY || ''
