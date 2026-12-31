@@ -545,9 +545,12 @@
           ? (u.tradeFrequency === 'every_candle' ? '1-Candle Gap' : u.tradeFrequency)
           : 'Default';
         const sigLabel = u.forcedSignal && u.forcedSignal !== 'auto' ? u.forcedSignal : 'Auto';
+        const badgeColor = u.verifiedBadge === 'green' ? 'badge-green' : (u.verifiedBadge === 'yellow' ? 'badge-amber' : 'badge-red');
+        const badgeName = (u.verifiedBadge || 'red').toUpperCase();
+        const dailyTxt = Number(u.dailyTradeLimit || 0) > 0 ? `${u.dailyTradeCount || 0}/${u.dailyTradeLimit}` : 'Unlimited';
         return `
         <tr>
-          <td><strong>${u.email}</strong>${u.banned ? ' <span class="badge badge-red">BANNED</span>' : ''}<br><small style="color:var(--muted);">${u.uid || '—'}${u.submittedUid ? ` • UID:${u.submittedUid}` : ''}</small></td>
+          <td><strong>${u.email}</strong> <span class="badge ${badgeColor}">${badgeName}</span>${u.banned ? ' <span class="badge badge-red">BANNED</span>' : ''}<br><small style="color:var(--muted);">${u.uid || '—'}${u.submittedUid ? ` • UID:${u.submittedUid}` : ''} • Daily: ${dailyTxt}</small></td>
           <td><strong style="color:var(--primary);">$${Number(u.liveBalance || 0).toFixed(2)}</strong><br><small style="color:var(--muted);">Demo: $${Number(u.demoBalance ?? 10000).toFixed(2)}</small></td>
           <td><strong>$${u.minBalance ?? 50}</strong></td>
           <td><span class="badge badge-blue">${ruleLabel}</span> <span class="badge badge-amber">${freqLabel}</span> <span class="badge badge-green">Sig:${sigLabel}</span></td>
@@ -660,6 +663,24 @@
           <div class="modal-field" style="flex:1;"><label>Wins / 10</label><input id="umWins10" type="number" min="1" max="9" value="${bc.winsIn10 ?? 7}" /></div>
           <div class="modal-field" style="flex:1;"><label>Max Win %</label><input id="umMaxPct" type="number" min="10" max="95" value="${bc.maxWinPercent ?? 60}" /></div>
         </div>
+        <div class="row">
+          <div class="modal-field" style="flex:1;"><label>Verified Badge</label>
+            <select id="umBadge">
+              <option value="red" ${(u.verifiedBadge||'red')==='red'?'selected':''}>Red (Default)</option>
+              <option value="yellow" ${u.verifiedBadge==='yellow'?'selected':''}>Yellow</option>
+              <option value="green" ${u.verifiedBadge==='green'?'selected':''}>Green</option>
+            </select>
+          </div>
+          <div class="modal-field" style="flex:1;"><label>Daily Trade Limit (0 = Unlimited)</label>
+            <input id="umDailyLimit" type="number" min="0" value="${u.dailyTradeLimit ?? 0}" />
+          </div>
+        </div>
+        <div class="modal-field"><label>25% Smart Stake MTG Rule (6/10 MTG if stake ≥ 25% bal)</label>
+          <select id="umSmartStake">
+            <option value="true" ${u.smartStakeRule !== false ? 'selected' : ''}>ON (Enabled)</option>
+            <option value="false" ${u.smartStakeRule === false ? 'selected' : ''}>OFF (Disabled)</option>
+          </select>
+        </div>
         <div class="row" style="justify-content:flex-end;margin-top:10px;">
           <button class="btn btn-ghost" onclick="closeUserModal()">Cancel</button>
           <button class="btn btn-primary" onclick="submitSettingsModal('${email}', this)">Save Settings</button>
@@ -684,6 +705,9 @@
           mtgMode: document.getElementById('umMtgMode').value,
           botControl
         });
+        await api('/api/admin/users/badge', 'POST', { email, badge: document.getElementById('umBadge').value });
+        await api('/api/admin/users/daily-limit', 'POST', { email, limit: Number(document.getElementById('umDailyLimit').value || 0) });
+        await api('/api/admin/users/smart-stake', 'POST', { email, enabled: document.getElementById('umSmartStake').value === 'true' });
         if (res.ok) { showToast(`Saved settings for ${email}`); closeUserModal(); loadAll(); }
       });
     }

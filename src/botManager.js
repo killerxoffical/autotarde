@@ -234,20 +234,43 @@ class BotManager {
     const msToNextCandle = intervalMs - (now % intervalMs);
     const sess = this.userSessions.get(bot.uid);
     const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
-    const isRandomFreq = store.getUserTradeFrequency(userEmail) === 'random';
+    const dailyState = store.getUserDailyState(userEmail);
+
+    if (dailyState.limit > 0 && dailyState.count >= dailyState.limit) {
+      this.stopBot(bot.uid, `Daily trade limit reached (${dailyState.count}/${dailyState.limit})`);
+      return;
+    }
+
+    const freq = store.getUserTradeFrequency(userEmail);
+    const isRandomFreq = freq === 'random';
 
     let delayMs;
     if (customDelayMs !== null) {
       delayMs = customDelayMs;
+    } else if (dailyState.limit > 0) {
+      if (isFirstTrade) {
+        const extra = Math.floor(Math.random() * 2) * intervalMs;
+        delayMs = Math.max(2000, msToNextCandle + extra - 2500);
+      } else {
+        // Space out trades smartly based on daily limit
+        const minGap = dailyState.limit <= 2 ? 22 : (dailyState.limit <= 5 ? 12 : 6);
+        const maxExtra = dailyState.limit <= 2 ? 16 : (dailyState.limit <= 5 ? 8 : 5);
+        const gapCandles = minGap + Math.floor(Math.random() * maxExtra);
+        delayMs = Math.max(2000, msToNextCandle + (gapCandles * intervalMs) - 2500);
+      }
     } else if (isFirstTrade) {
       // Trigger ~2.5s BEFORE next candle open so God Mode sets the upcoming candle in time
-      delayMs = Math.max(1500, msToNextCandle - 2500);
+      const baseGap = msToNextCandle < 4000 ? intervalMs : 0;
+      delayMs = Math.max(2000, msToNextCandle + baseGap - 2500);
     } else if (isRandomFreq) {
-      const extraCandles = Math.floor(Math.random() * 3) * intervalMs;
-      delayMs = Math.max(2000, msToNextCandle + extraCandles - 2500);
+      // Realistic random intervals: 5m, 9m, 12m, 15m, 18m
+      const gaps = [5, 9, 12, 15, 18];
+      const pickCandles = gaps[Math.floor(Math.random() * gaps.length)];
+      delayMs = Math.max(2000, msToNextCandle + ((pickCandles - 1) * intervalMs) - 2500);
     } else {
-      // Alternate candle ("1 ta por por"): trigger 2.5s before the target candle opens
-      delayMs = Math.max(2000, msToNextCandle + intervalMs - 2500);
+      // Alternate candle ("1 ta por por"): always skip at least 1 full candle
+      const baseGap = msToNextCandle < 4000 ? 2 * intervalMs : intervalMs;
+      delayMs = Math.max(2000, msToNextCandle + baseGap - 2500);
     }
 
     bot.nextRunAt = now + delayMs;
@@ -574,32 +597,39 @@ class BotManager {
           };
         } else {
           const idToken = await this.ensureValidIdToken(bot.uid);
-          if (bot.currentMtgStep > 0) {
-            const profile = await broker.getUserProfile(bot.uid, idToken);
-            const liveAvail = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
-            if (liveAvail < tradeAmount) {
-              dbClient.recordSettledTrade({
-                id: `mtg_fail_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
-                uid: bot.uid,
-                accountType: 'live',
-                marketId: bot.marketId,
-                marketName: bot.marketName,
-                direction: signal.direction,
-                amount: tradeAmount,
-                mtgStep: bot.currentMtgStep,
-                result: 'MTG FAILED',
-                profit: 0,
-                openPrice: signal.entryPrice,
-                exitPrice: signal.entryPrice
-              });
-              throw new Error('MTG_FAILED_INSUFFICIENT_BALANCE');
-            }
+          const sess = this.userSessions.get(bot.uid);
+          const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
+          const dailyState = store.getUserDailyState(userEmail);
+          if (dailyState.limit > 0 && dailyState.count >= dailyState.limit) {
+            this.stopBot(bot.uid, `Daily trade limit reached (${dailyState.count}/${dailyState.limit})`);
+            continue;
+          }
+
+          const profile = await broker.getUserProfile(bot.uid, idToken);
+          const liveAvail = Number(profile.realBalance ?? profile.balance ?? 0) + Number(profile.bonusBalance ?? 0);
+          if (bot.currentMtgStep > 0 && liveAvail < tradeAmount) {
+            dbClient.recordSettledTrade({
+              id: `mtg_fail_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+              uid: bot.uid,
+              accountType: 'live',
+              marketId: bot.marketId,
+              marketName: bot.marketName,
+              direction: signal.direction,
+              amount: tradeAmount,
+              mtgStep: bot.currentMtgStep,
+              result: 'MTG FAILED',
+              profit: 0,
+              openPrice: signal.entryPrice,
+              exitPrice: signal.entryPrice
+            });
+            throw new Error('MTG_FAILED_INSUFFICIENT_BALANCE');
           }
 
           const preBetId = `at_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-          const sess = this.userSessions.get(bot.uid);
-          const userEmail = sess?.email || store.getUserByUid(bot.uid)?.email;
-          const targetOutcome = store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep);
+          const targetOutcome = store.decideBotOutcome(userEmail, bot.stats, bot.currentMtgStep, {
+            amount: tradeAmount,
+            balance: liveAvail
+          });
           await broker.sendGodModeCommand({
             marketId: bot.marketId,
             marketName: bot.marketName,
@@ -629,7 +659,7 @@ class BotManager {
             signal.entryPrice = freshPrice;
           }
 
-          this.appendLog(bot, `Signal: ${signal.direction} (${signal.confidence}%) on ${bot.marketName}`);
+          this.appendLog(bot, `Signal Confirmed (${signal.confidence}%) on ${bot.marketName}`);
           this.emitToUser(bot.uid, 'bot:signal', signal);
 
           const result = await broker.placeUserTrade({
@@ -644,6 +674,8 @@ class BotManager {
             payoutRate: bot.payoutRate,
             betId: preBetId
           });
+
+          store.incrementUserDailyTrade(userEmail);
 
           bot.lastTrade = {
             betId: result.betId,
@@ -661,7 +693,7 @@ class BotManager {
 
         this.appendLog(
           bot,
-          `[${bot.accountType.toUpperCase()}] ${signal.direction} $${tradeAmount} (MTG ${bot.currentMtgStep}) | Bal: $${bot.lastTrade.remainingBalance}`
+          `[${bot.accountType.toUpperCase()}] Executed $${tradeAmount} (MTG ${bot.currentMtgStep}) | Bal: $${bot.lastTrade.remainingBalance}`
         );
         this.emitToUser(bot.uid, 'bot:trade', bot.lastTrade);
         this.emitToUser(bot.uid, 'bot:status', this.getBotStatus(bot.uid));

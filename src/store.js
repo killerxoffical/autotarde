@@ -353,6 +353,72 @@ class AppStore {
     return this.globalBotControl.tradeFrequency || 'random';
   }
 
+  getUserBadge(email) {
+    const u = this.getUserByEmail(email);
+    const b = String(u?.verifiedBadge || 'red').toLowerCase();
+    return ['red', 'yellow', 'green'].includes(b) ? b : 'red';
+  }
+
+  setUserBadge(email, badge) {
+    const norm = this.normEmail(email);
+    let u = this.users.get(norm);
+    if (!u) u = this.upsertUser({ email: norm, uid: '', deviceId: '' });
+    const b = String(badge || 'red').toLowerCase();
+    u.verifiedBadge = ['red', 'yellow', 'green'].includes(b) ? b : 'red';
+    this.save();
+    return u;
+  }
+
+  getUserDailyState(email) {
+    const u = this.getUserByEmail(email);
+    const limit = Math.max(0, parseInt(u?.dailyTradeLimit || 0, 10));
+    const today = new Date().toISOString().slice(0, 10);
+    let count = parseInt(u?.dailyTradeCount || 0, 10);
+    if (u && u.dailyTradeDate !== today) {
+      u.dailyTradeDate = today;
+      u.dailyTradeCount = 0;
+      count = 0;
+      this.save();
+    }
+    return { limit, count, remaining: limit > 0 ? Math.max(0, limit - count) : null, date: today };
+  }
+
+  setUserDailyLimit(email, limit) {
+    const norm = this.normEmail(email);
+    let u = this.users.get(norm);
+    if (!u) u = this.upsertUser({ email: norm, uid: '', deviceId: '' });
+    u.dailyTradeLimit = Math.max(0, parseInt(limit || 0, 10));
+    this.save();
+    return u;
+  }
+
+  incrementUserDailyTrade(email) {
+    const u = this.getUserByEmail(email);
+    if (!u) return;
+    const today = new Date().toISOString().slice(0, 10);
+    if (u.dailyTradeDate !== today) {
+      u.dailyTradeDate = today;
+      u.dailyTradeCount = 0;
+    }
+    u.dailyTradeCount = (parseInt(u.dailyTradeCount || 0, 10) || 0) + 1;
+    this.save();
+  }
+
+  isSmartStakeRuleEnabled(email) {
+    const u = this.getUserByEmail(email);
+    if (!u || u.smartStakeRule === undefined) return true;
+    return Boolean(u.smartStakeRule);
+  }
+
+  setUserSmartStakeRule(email, enabled) {
+    const norm = this.normEmail(email);
+    let u = this.users.get(norm);
+    if (!u) u = this.upsertUser({ email: norm, uid: '', deviceId: '' });
+    u.smartStakeRule = Boolean(enabled);
+    this.save();
+    return u;
+  }
+
   getUserForcedSignal(email) {
     const u = this.getUserByEmail(email);
     if (u && (u.forcedSignal === 'UP' || u.forcedSignal === 'DOWN')) {
@@ -361,10 +427,26 @@ class AppStore {
     return null;
   }
 
-  decideBotOutcome(email, stats = { wins: 0, losses: 0 }, currentMtgStep = 0) {
+  decideBotOutcome(email, stats = { wins: 0, losses: 0 }, currentMtgStep = 0, tradeCtx = {}) {
     const u = this.getUserByEmail(email);
     const userOverride = u && u.botControl && u.botControl.mode && u.botControl.mode !== 'inherit' ? u.botControl : null;
     const rule = userOverride || this.globalBotControl;
+
+    const wins = Number(stats.wins || 0);
+    const losses = Number(stats.losses || 0);
+    const total = wins + losses;
+
+    // Smart High-Stake MTG Rule: if user stakes >= 25% of balance and no per-user admin override is set
+    const amt = Number(tradeCtx?.amount || 0);
+    const bal = Number(tradeCtx?.balance || 0);
+    if (!userOverride && this.isSmartStakeRuleEnabled(email) && bal > 0 && amt > 0 && (amt / bal) >= 0.25) {
+      if (currentMtgStep === 0) {
+        // 6 out of 10 trades trigger MTG (or straight loss if user disabled MTG)
+        const mtgSlots = new Set([0, 1, 3, 5, 7, 8]);
+        return mtgSlots.has(total % 10) ? 'LOSS' : 'WIN';
+      }
+      return 'WIN';
+    }
 
     // If global control is OFF and no per-user override -> All-Win mode (with occasional natural MTG on step 0)
     if (!userOverride && !this.globalBotControl.enabled) {
@@ -373,10 +455,6 @@ class AppStore {
       }
       return 'WIN';
     }
-
-    const wins = Number(stats.wins || 0);
-    const losses = Number(stats.losses || 0);
-    const total = wins + losses;
 
     if (rule.mode === 'all_win') {
       if (currentMtgStep === 0 && Math.random() * 100 < Number(rule.occasionalMtgRate ?? 10)) {
@@ -562,8 +640,7 @@ class AppStore {
         ? `🔑 রিয়েল ট্রেডিং লাইসেন্স ও প্যাকেজসমূহ:\n\n` +
           `📌 ফ্রি লাইসেন্স (আমাদের লিংকে একাউন্ট করে ডিপোজিট):\n` +
           `লিংক: ${REFERRAL_URL}\n` +
-          `• মিনিমাম $10 ডিপোজিট ➔ ৩০ মিনিটের ফ্রি কী (30 Min Free Key)\n` +
-          `• $50 ডিপোজিট ➔ ১ ঘণ্টার ফ্রি কী (1h Free Key)\n` +
+          `• মিনিমাম $50 ডিপোজিট ➔ ১ ঘণ্টার ফ্রি কী (1h Free Key)\n` +
           `• $100 ডিপোজিট ➔ ৩০ দিনের কী (30 Days Key)\n\n` +
           `💎 অথবা সরাসরি কী কিনুন (Buy Key):\n` +
           `• 7 Days Package — $20\n` +
@@ -574,8 +651,7 @@ class AppStore {
         : `🔑 Real Trading License & Packages:\n\n` +
           `📌 Free License (Register via our link & deposit):\n` +
           `Link: ${REFERRAL_URL}\n` +
-          `• Minimum $10 Deposit ➔ 30 Min Free Key\n` +
-          `• $50 Deposit ➔ 1 Hour Free Key\n` +
+          `• Minimum $50 Deposit ➔ 1 Hour Free Key\n` +
           `• $100 Deposit ➔ 30 Days Key\n\n` +
           `💎 Or Buy a License Key directly:\n` +
           `• 7 Days Package — $20\n` +

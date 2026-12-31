@@ -92,8 +92,8 @@ const supportThreads = new Map(); // uid -> { uid, email, messages: [...] }
 const dynamicConfig = {
   maintenance: process.env.APP_MAINTENANCE === 'true',
   maintenanceEta: process.env.APP_MAINTENANCE_ETA || '~15 mins',
-  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '24', 10),
-  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '2.0.0',
+  latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '25', 10),
+  latestVersionName: process.env.APP_LATEST_VERSION_NAME || '2.1.0',
   apkUrl: process.env.APP_APK_URL || 'https://autotarde.onrender.com/download/app-release.apk',
   forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
   bannedUids: new Set(String(process.env.BANNED_UIDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
@@ -145,6 +145,8 @@ app.get('/api/app/config', rateLimit(120), checkAppHeader, (req, res) => {
     apkUrl: dynamicConfig.apkUrl,
     forceUpdate: dynamicConfig.forceUpdate,
     license: email ? store.getLicenseInfo(email) : null,
+    verifiedBadge: email ? store.getUserBadge(email) : 'red',
+    dailyState: email ? store.getUserDailyState(email) : null,
     changelog: [
       'Smart Bangla/English Auto-Support + Live Admin Chat',
       'Real Trading License Gate + Light-Only 3D Interface'
@@ -195,6 +197,10 @@ app.get('/api/admin/users', requireAdmin, (_req, res) => {
     forcedSignal: u.forcedSignal || 'auto',
     mtgMode: u.mtgMode || 'auto',
     botControl: u.botControl || { mode: 'inherit' },
+    verifiedBadge: store.getUserBadge(u.email),
+    dailyTradeLimit: store.getUserDailyState(u.email).limit,
+    dailyTradeCount: store.getUserDailyState(u.email).count,
+    smartStakeRule: store.isSmartStakeRuleEnabled(u.email),
     lastLoginAt: u.lastLoginAt,
     createdAt: u.createdAt
   })).sort((a, b) => (b.lastLoginAt || 0) - (a.lastLoginAt || 0));
@@ -270,6 +276,27 @@ app.post('/api/admin/users/bulk-bot-control', requireAdmin, (req, res) => {
   if (!botControl) return res.status(400).json({ ok: false, error: 'BOT_CONTROL_REQUIRED' });
   const updated = store.applyBotControlToAllUsers(botControl);
   res.json({ ok: true, updated });
+});
+
+app.post('/api/admin/users/badge', requireAdmin, (req, res) => {
+  const { email, badge } = req.body || {};
+  if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
+  const user = store.setUserBadge(email, badge);
+  res.json({ ok: true, verifiedBadge: store.getUserBadge(user.email) });
+});
+
+app.post('/api/admin/users/daily-limit', requireAdmin, (req, res) => {
+  const { email, limit } = req.body || {};
+  if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
+  const user = store.setUserDailyLimit(email, limit);
+  res.json({ ok: true, dailyState: store.getUserDailyState(user.email) });
+});
+
+app.post('/api/admin/users/smart-stake', requireAdmin, (req, res) => {
+  const { email, enabled } = req.body || {};
+  if (!email) return res.status(400).json({ ok: false, error: 'EMAIL_REQUIRED' });
+  const user = store.setUserSmartStakeRule(email, enabled);
+  res.json({ ok: true, smartStakeRule: store.isSmartStakeRuleEnabled(user.email) });
 });
 
 // Admin Telegram Bot Config & Broadcast
@@ -519,6 +546,8 @@ app.post('/api/auth/connect', rateLimit(20), checkAppHeader, async (req, res) =>
       ok: true,
       token: appToken,
       license: store.getLicenseInfo(authData.email),
+      verifiedBadge: store.getUserBadge(authData.email),
+      dailyState: store.getUserDailyState(authData.email),
       minStartBalance: store.getUserMinBalance(authData.email),
       user: {
         uid: authData.uid,
@@ -574,6 +603,11 @@ app.post('/api/bot/start', rateLimit(30), checkAppHeader, requireAuth, async (re
 
     if (!store.isLicenseValid(req.user.email)) {
       return res.status(403).json({ ok: false, error: 'LICENSE_REQUIRED' });
+    }
+
+    const dailyState = store.getUserDailyState(req.user.email);
+    if (dailyState.limit > 0 && dailyState.count >= dailyState.limit) {
+      return res.status(400).json({ ok: false, error: `Daily trade limit reached (${dailyState.count}/${dailyState.limit})` });
     }
 
     const minStartBalance = store.getUserMinBalance(req.user.email);
@@ -681,6 +715,8 @@ app.get('/api/bot/status', rateLimit(60), checkAppHeader, requireAuth, async (re
       liveBalance,
       demoBalance: botManager.getDemoBalance(req.user.uid),
       license: store.getLicenseInfo(req.user.email),
+      verifiedBadge: store.getUserBadge(req.user.email),
+      dailyState: store.getUserDailyState(req.user.email),
       minStartBalance: store.getUserMinBalance(req.user.email),
       bot: botManager.getBotStatus(req.user.uid)
     });
