@@ -415,6 +415,15 @@ app.post('/api/support/send', rateLimit(40), checkAppHeader, requireAuth, (req, 
     lang,
     action
   });
+
+  if (text) {
+    telegramBot.notifyAdminAppSupport({
+      email: req.user.email,
+      uid: req.user.uid,
+      text,
+      isLiveAdmin: Boolean(out.thread?.liveAdmin)
+    });
+  }
   res.json({
     ok: true,
     message: out.userMsg,
