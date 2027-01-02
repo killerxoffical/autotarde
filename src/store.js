@@ -643,9 +643,10 @@ class AppStore {
           `• মিনিমাম $50 ডিপোজিট ➔ ১ ঘণ্টার ফ্রি কী (1h Free Key)\n` +
           `• $100 ডিপোজিট ➔ ৩০ দিনের কী (30 Days Key)\n\n` +
           `💎 অথবা সরাসরি কী কিনুন (Buy Key):\n` +
-          `• 7 Days Package — $20\n` +
-          `• 30 Days Package — $55\n` +
-          `• Premium 99% Sureshot Package — $120 (লস হলে ফুল অ্যামাউন্ট রিফান্ড গ্যারান্টি!)\n\n` +
+          `• 1 Day Package — $20\n` +
+          `• 7 Days Package — $50\n` +
+          `• 30 Days Package — $100\n` +
+          `• Premium 99% Sureshot Package — $250 (লস হলে ফুল অ্যামাউন্ট রিফান্ড গ্যারান্টি!)\n\n` +
           `🤖 অফিশিয়াল টেলিগ্রাম বট: @zerotradeofc_bot\n` +
           `ডিপোজিট বা পেমেন্ট হয়ে গেলে "আমি ডিপোজিট করেছি" বাটনে চাপ দিন অথবা অ্যাডমিনের সাথে কথা বলতে "লাইভ চ্যাট (Admin)" সিলেক্ট করুন।`
         : `🔑 Real Trading License & Packages:\n\n` +
@@ -654,9 +655,10 @@ class AppStore {
           `• Minimum $50 Deposit ➔ 1 Hour Free Key\n` +
           `• $100 Deposit ➔ 30 Days Key\n\n` +
           `💎 Or Buy a License Key directly:\n` +
-          `• 7 Days Package — $20\n` +
-          `• 30 Days Package — $55\n` +
-          `• Premium 99% Sureshot Package — $120 (Full loss amount refund guarantee!)\n\n` +
+          `• 1 Day Package — $20\n` +
+          `• 7 Days Package — $50\n` +
+          `• 30 Days Package — $100\n` +
+          `• Premium 99% Sureshot Package — $250 (Full loss amount refund guarantee!)\n\n` +
           `🤖 Official Telegram Bot: @zerotradeofc_bot\n` +
           `Once deposited or ready to buy, tap "I have deposited" or select "Live Chat (Admin)".`;
     } else if (action === 'q_deposited' || lower.includes('ami korchi') || lower.includes('করেছি') || lower.includes('deposited') || lower === 'done') {

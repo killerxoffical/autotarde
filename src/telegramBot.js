@@ -257,9 +257,10 @@ async function handleUpdate(upd) {
             `• Minimum $50 Deposit ➔ 1 Hour Free Key\n` +
             `• $100 Deposit ➔ 30 Days Key\n\n` +
             `💎 <b>Or Buy a License Key directly:</b>\n` +
-            `• 7 Days Package — $20\n` +
-            `• 30 Days Package — $55\n` +
-            `• Premium 99% Sureshot Package — $120 (Full loss amount refund guarantee!)\n\n` +
+            `• 1 Day Package — $20\n` +
+            `• 7 Days Package — $50\n` +
+            `• 30 Days Package — $100\n` +
+            `• Premium 99% Sureshot Package — $250 (Full loss amount refund guarantee!)\n\n` +
             `Tap <b>👨‍💻 Live Chat (Admin)</b> if you have deposited or want to buy a key.`,
           parse_mode: 'HTML'
         });
